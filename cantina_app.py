@@ -350,7 +350,7 @@ def init_state():
         "logged_in": False,
         "user": None,
         "ruolo": None,
-        "page": "dashboard",
+        "page": "novita",
         "tenant_view": None,
         "id_modifica": None,
         "sezione_cantina": "VINI",
@@ -638,58 +638,50 @@ def _render_novita_html(cols_css: str = "repeat(2, minmax(0, 1fr))") -> str:
 
 
 def page_novita():
+    u_cur = st.session_state.get("user") or {}
+    nome_u = _html.escape(str(u_cur.get("utente_nome") or u_cur.get("nome") or ""))
+    saluto = f"Bentornato, {nome_u}" if nome_u else "Bentornato in CantinaPro"
     st.markdown(f"""
     <div style="background:linear-gradient(135deg, {PRIMARY}33, #1A1A1A);border:1px solid {PRIMARY}55;
                 border-radius:16px;padding:22px 26px;margin-bottom:18px;">
         <div style="font-size:0.78em;font-weight:700;letter-spacing:1.2px;color:{ACCENT};text-transform:uppercase;">
             ✨ Aggiornamento CantinaPro · Versione 2.5
         </div>
-        <h2 style="margin:6px 0 6px;color:{TEXT_MAIN};">Ultime Novità Implementate</h2>
+        <h2 style="margin:6px 0 6px;color:{TEXT_MAIN};">{saluto} — Ultime Novità Implementate</h2>
         <div style="color:#CCCCCC;font-size:0.92em;">
-            Tutte le nuove funzionalità appena rilasciate su server VPS dedicato per gestire la tua cantina in modo ancora più veloce e professionale.
+            Ecco tutte le nuove funzionalità appena rilasciate sul tuo gestionale CantinaPro su server VPS dedicato.
         </div>
     </div>
     """, unsafe_allow_html=True)
     st.markdown(_render_novita_html("repeat(auto-fit, minmax(280px, 1fr))"), unsafe_allow_html=True)
 
+    st.markdown("<div style='height:18px;'></div>", unsafe_allow_html=True)
+    is_sa_root = (st.session_state.get("ruolo") == "superadmin" and not st.session_state.get("tenant_view"))
+    b1, b2, _ = st.columns([1, 1, 2])
+    with b1:
+        if st.button("📊 Vai alla Dashboard", type="primary", use_container_width=True, key="novita_go_dash"):
+            st.session_state.page = "dashboard"
+            st.rerun()
+    with b2:
+        if is_sa_root:
+            if st.button("🍷 Accedi alla tua Cantina", use_container_width=True, key="novita_go_cantina"):
+                st.session_state.tenant_view = st.session_state.user
+                st.session_state.page = "dashboard"
+                st.rerun()
+        else:
+            if st.button("🍷 Vai ai Miei Vini", use_container_width=True, key="novita_go_vini"):
+                st.session_state.page = "vini"
+                st.rerun()
+
 
 def show_login():
-    st.markdown(f"""
-    <div style="background:linear-gradient(135deg, {PRIMARY}44, #141414 65%);
-                border:1px solid {PRIMARY}55;border-radius:18px;padding:26px 30px;margin:8px 0 22px;
-                display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px;">
-        <div>
-            <div style="font-size:0.76em;font-weight:700;letter-spacing:1.2px;color:{ACCENT};text-transform:uppercase;">
-                🍷 Piattaforma Gestionale Cantine · v2.5 su VPS Dedicata
-            </div>
-            <div style="font-size:2em;font-weight:700;color:{TEXT_MAIN};margin-top:4px;">CantinaPro</div>
-            <div style="color:#D0CCC5;font-size:0.95em;margin-top:4px;max-width:640px;">
-                Gestisci bottiglie, mignon, sedi, movimenti, carta dei vini QR e team staff in un'unica piattaforma cloud privata.
-            </div>
-        </div>
-        <div style="display:flex;gap:10px;flex-wrap:wrap;">
-            <span style="background:#1E1E1E;border:1px solid {ACCENT}55;color:{ACCENT};padding:6px 12px;border-radius:999px;font-size:0.8em;font-weight:600;">🌟 Prova 14 giorni gratis</span>
-            <span style="background:#1E1E1E;border:1px solid #333;color:{TEXT_MAIN};padding:6px 12px;border-radius:999px;font-size:0.8em;">🥈 Base €2 · 🥇 Pro €5 · 💎 Enterprise €10/mese</span>
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
-
-    col_news, col = st.columns([1.45, 1], gap="large")
-
-    with col_news:
-        st.markdown(f"""
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
-            <div style="font-size:1.15em;font-weight:700;color:{ACCENT};">✨ Ultime Novità Implementate</div>
-            <span style="font-size:0.78em;color:{TEXT_MUTED};">Aggiornato a Dicembre 2026</span>
-        </div>
-        """, unsafe_allow_html=True)
-        st.markdown(_render_novita_html("repeat(auto-fit, minmax(230px, 1fr))"), unsafe_allow_html=True)
-
+    _, col, _ = st.columns([1, 1.2, 1])
     with col:
         st.markdown(f"""
-        <div style="text-align:center;padding:4px 0 12px;">
-            <div style="font-size:1.25em;font-weight:700;color:{TEXT_MAIN};">Area Riservata</div>
-            <div style="color:{TEXT_MUTED};font-size:0.85em;margin-top:2px;">Accedi alla tua cantina o inizia la prova gratuita</div>
+        <div style="text-align:center;padding:40px 0 20px;">
+            <div style="font-size:3em;margin-bottom:8px;">🍷</div>
+            <div style="font-size:1.8em;font-weight:700;color:{TEXT_MAIN};">CantinaPro</div>
+            <div style="color:{TEXT_MUTED};font-size:0.9em;margin-top:4px;">Gestionale Cantine · Prova 14 giorni gratis</div>
         </div>
         """, unsafe_allow_html=True)
 
@@ -713,7 +705,7 @@ def show_login():
                         st.session_state.logged_in = True
                         st.session_state.user      = user
                         st.session_state.ruolo     = user.get("ruolo", "admin")
-                        st.session_state.page      = "dashboard"
+                        st.session_state.page      = "novita"
                         st.rerun()
                     else:
                         st.error("❌ Credenziali non valide.")
@@ -1195,8 +1187,8 @@ def sidebar_superadmin():
         """, unsafe_allow_html=True)
 
         nav = [
+            ("novita",    "🏠", "Home · Novità"),
             ("dashboard", "📊", "Dashboard"),
-            ("novita",    "✨", "Novità"),
             ("clienti",   "👥", "Clienti"),
             ("cantina_view","🍷","Accedi Cantina"),
             ("impostazioni","⚙️","Impostazioni"),
@@ -1236,8 +1228,8 @@ def sidebar_admin(tenant):
         """, unsafe_allow_html=True)
 
         nav = [
+            ("novita",      "🏠", "Home · Novità"),
             ("dashboard",   "📊", "Dashboard"),
-            ("novita",      "✨", "Novità"),
             ("vini",        "🍷", "I Miei Vini"),
             ("mignon",      "🥃", "Mignon"),
             ("movimenti",   "📜", "Movimenti"),
