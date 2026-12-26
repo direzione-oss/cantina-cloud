@@ -798,20 +798,17 @@ def calcola_formato(inp):
 
 def salva_img_cloud(uploaded_file, folder: str) -> str:
     try:
+        from PIL import ImageOps
         img = Image.open(uploaded_file)
         try:
-            from PIL import ExifTags
-            for ori in ExifTags.TAGS.keys():
-                if ExifTags.TAGS[ori] == "Orientation": break
-            exif = img._getexif()
-            if exif:
-                if exif[ori] == 3: img = img.rotate(180, expand=True)
-                elif exif[ori] == 6: img = img.rotate(270, expand=True)
-                elif exif[ori] == 8: img = img.rotate(90, expand=True)
-        except: pass
+            img = ImageOps.exif_transpose(img)
+        except Exception:
+            pass
+        if img.mode != "RGB":
+            img = img.convert("RGB")
         img.thumbnail((900, 900))
         buf = BytesIO()
-        img.save(buf, "JPEG", quality=75, optimize=True)
+        img.save(buf, "JPEG", quality=78, optimize=True)
         fname = f"img_{uuid.uuid4().hex[:12]}.jpg"
         return db.upload_image(buf.getvalue(), fname, folder)
     except Exception as e:
@@ -1227,13 +1224,14 @@ def sidebar_admin(tenant):
         """, unsafe_allow_html=True)
 
         nav = [
-            ("novita",      "🏠", "Home · Novità"),
-            ("dashboard",   "📊", "Dashboard"),
-            ("vini",        "🍷", "I Miei Vini"),
-            ("mignon",      "🥃", "Mignon"),
-            ("movimenti",   "📜", "Movimenti"),
-            ("portale",     "🌐", "Portale Vendita"),
-            ("statistiche", "📈", "Statistiche"),
+            ("novita",        "🏠", "Home · Novità"),
+            ("dashboard",     "📊", "Dashboard"),
+            ("carica_rapido", "📸", "Scatta & Carica"),
+            ("vini",          "🍷", "I Miei Vini"),
+            ("mignon",        "🥃", "Mignon"),
+            ("movimenti",     "📜", "Movimenti"),
+            ("portale",       "🌐", "Portale Vendita"),
+            ("statistiche",   "📈", "Statistiche"),
         ]
         if _is_titolare():
             nav.append(("abbonamento", "💳", "Abbonamento"))
@@ -1895,6 +1893,12 @@ def grid_vini(tenant, tipo="vini"):
     data_fn = db.get_vini if tipo=="vini" else db.get_mignon
     data = data_fn(tid)
 
+    # Pulsante rapido mobile per caricamento foto a raffica con AI
+    if st.button("📸 Carica foto bottiglie a raffica con IA", key=f"btn_quick_batch_{tipo}", type="primary", use_container_width=True):
+        st.session_state.page = "carica_rapido"
+        st.session_state["batch_default_tipo"] = tipo
+        st.rerun()
+
     # Filtri
     with st.expander("🔍 Filtri e ricerca", expanded=False):
         fc1,fc2 = st.columns(2)
@@ -2353,6 +2357,323 @@ def page_admin_settings(tenant):
         st.info(f"Hai raggiunto il limite di {lim_staff} collaboratori per il piano attuale. Aggiorna il piano nella sezione **💳 Abbonamento**.")
 
 # ─────────────────────────────────────────────────────────────────────────────
+# CARICAMENTO RAPIDO A RAFFICA DA CELLULARE (BATCH + AI VISION)
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _salva_bottiglia_da_batch(tid: str, tipo: str, item: dict, img_bytes: bytes, sede_def: str, colloc_def: str, prezzo_def: float, qta_def: int) -> tuple[bool, str]:
+    """Salva una singola bottiglia dal flusso batch su DB e storage foto."""
+    folder = f"t_{tid}" if tipo == "vini" else f"t_{tid}_mignon"
+    foto_url = salva_img_cloud(BytesIO(img_bytes), folder) if img_bytes else ""
+    nome = (item.get("nome") or "").strip()
+    if not nome:
+        base_fn = os.path.splitext(item.get("_filename", "Bottiglia"))[0]
+        nome = f"⚠️ Da completare ({base_fn[:24]})"
+    final_luogo = (item.get("luogo") or sede_def or "Casa Principale").strip()
+    db.add_sede(tid, final_luogo)
+    qta_val = max(0, to_int(item.get("qta", qta_def)))
+    prezzo_val = max(0.0, to_float(item.get("prezzo", prezzo_def)))
+    payload = {
+        "nome": nome,
+        "azienda": (item.get("azienda") or "").strip(),
+        "annata": (item.get("annata") or "").strip(),
+        "vitigno": (item.get("vitigno") or "").strip(),
+        "gradi": (item.get("gradi") or "").strip(),
+        "prezzo": prezzo_val,
+        "prezzo_vendita": 0.0,
+        "qta": qta_val,
+        "soglia_minima": 0,
+        "formato": calcola_formato(str(item.get("formato") or "0.75")),
+        "provenienza": (item.get("provenienza") or "").strip(),
+        "luogo": final_luogo,
+        "collocazione": (item.get("collocazione") if item.get("collocazione") is not None else colloc_def).strip(),
+        "note": (item.get("note") or "").strip(),
+        "foto_url": foto_url,
+        "tipo_cat": (item.get("tipo_cat") or ("Mignon" if tipo == "mignon" else "⚠️ DA CATALOGARE")).strip(),
+        "giudizio": "",
+        "cat_origine": "",
+        "beva_da": item.get("beva_da") if (item.get("beva_da") and int(item.get("beva_da") or 0) >= 1900) else None,
+        "beva_a": item.get("beva_a") if (item.get("beva_a") and int(item.get("beva_a") or 0) >= 1900) else None,
+        "temperatura_servizio": (item.get("temperatura_servizio") or "").strip(),
+        "abbinamenti": (item.get("abbinamenti") or "").strip(),
+    }
+    if tipo == "vini":
+        payload.update({
+            "tipo_vino": item.get("tipo_vino") if item.get("tipo_vino") in TIPI_VINO else "Fermo",
+            "zucchero": item.get("zucchero") if item.get("zucchero") in SCALA_ZUCCHERI else "N.S.",
+        })
+        res = db.insert_vino(tid, payload)
+    else:
+        res = db.insert_mignon(tid, payload)
+    if qta_val > 0:
+        db.log_movimento(
+            tid, res.get("id"), nome, "nuovo", qta_val, qta_val,
+            prezzo_val, f"Caricamento rapido AI ({final_luogo})", _current_actor_email()
+        )
+    return True, nome
+
+
+def page_caricamento_rapido(tenant):
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    tid = tenant["id"]
+    st.markdown(f"<h2 style='color:{ACCENT};margin-bottom:4px;'>📸 Scatta & Carica a Raffica</h2>", unsafe_allow_html=True)
+    st.caption("Seleziona più foto dalla galleria del cellulare (o scattale sul momento): l'IA legge tutte le etichette in parallelo, raddrizza le foto e compila le schede.")
+
+    plan_limits = stripe_billing.get_plan_limits(tenant.get("piano", "base"))
+    is_super = st.session_state.get("ruolo") == "superadmin"
+    can_ai = bool(plan_limits.get("ai_scan", False) or is_super)
+    ai_ready = ai_scanner.ai_disponibile()
+
+    if can_ai and not ai_ready:
+        st.warning("⚠️ Servizio AI Vision non ancora configurato sul server (`GEMINI_API_KEY` mancante). Puoi comunque caricare le foto come bozze da completare.")
+    elif not can_ai:
+        st.info("✨ Il riconoscimento automatico AI è incluso dal piano **Pro**. Con il piano attuale puoi comunque caricare tutte le foto a raffica come bozze da completare.")
+
+    # Impostazioni rapide del lotto (valori predefiniti per tutte le foto selezionate)
+    sedi_db = db.get_sedi(tid)
+    luoghi_full = sorted(set(["Casa Principale", "Casa al Mare", "Casa in Montagna", "Ufficio"] + sedi_db))
+    default_tipo = st.session_state.get("batch_default_tipo", "vini")
+
+    with st.expander("⚙️ Impostazioni del lotto (Sede, Scaffale, Quantità)", expanded=False):
+        lc1, lc2 = st.columns(2)
+        tipo_dest = lc1.selectbox(
+            "Destinazione",
+            ["vini", "mignon"],
+            index=0 if default_tipo == "vini" else 1,
+            format_func=lambda x: "🍷 Cantina Vini" if x == "vini" else "🥃 Mignon",
+            key="batch_tipo_dest",
+        )
+        sede_def = lc2.selectbox("📍 Sede predefinita", luoghi_full, key="batch_sede_def")
+        lc3, lc4, lc5 = st.columns([2, 1, 1])
+        colloc_def = lc3.text_input("📦 Posizione / Scaffale (opz.)", "", placeholder="Es. Scaffale B", key="batch_colloc_def")
+        qta_def = lc4.number_input("📦 Qta default", min_value=0, value=1, step=1, key="batch_qta_def")
+        prezzo_def = lc5.number_input("💶 Prezzo €", min_value=0.0, value=0.0, step=1.0, key="batch_prezzo_def") if _is_titolare() else 0.0
+
+    # Chiave dinamica per resettare facilmente il file_uploader dopo il salvataggio
+    up_ver = st.session_state.get("batch_up_ver", 0)
+    files = st.file_uploader(
+        "📸 Tocca qui per scegliere o scattare le foto delle bottiglie (anche 10-30 alla volta)",
+        type=["jpg", "jpeg", "png", "webp"],
+        accept_multiple_files=True,
+        key=f"batch_uploader_{up_ver}",
+    )
+
+    if files:
+        n_files = len(files)
+        st.markdown(f"**{n_files} {'foto selezionata' if n_files == 1 else 'foto selezionate'}** pronte per l'elaborazione.")
+
+        # Verifica spazio residuo nel piano
+        if tipo_dest == "vini":
+            n_att = db.count_etichette_attive(tid)
+            spazio = max(0, plan_limits["max_etichette"] - n_att)
+            if spazio == 0:
+                st.warning(f"⚠️ Hai raggiunto il limite di **{plan_limits['max_etichette']} etichette** del piano {plan_limits['label']}.")
+                return
+            if n_files > spazio:
+                st.warning(f"⚠️ Puoi aggiungere ancora **{spazio}** etichette col piano attuale: verranno elaborate solo le prime {spazio} foto.")
+                files = files[:spazio]
+                n_files = len(files)
+
+        use_ai = can_ai and ai_ready
+
+        bc1, bc2 = st.columns(2)
+        btn_review = bc1.button(
+            f"✨ {'Analizza con IA e rivedi' if use_ai else 'Prepara schede'} ({n_files})",
+            type="primary",
+            use_container_width=True,
+            key="batch_btn_review",
+        )
+        btn_direct = bc2.button(
+            f"🚀 {'Analizza e Salva subito' if use_ai else 'Salva tutte come bozze'} ({n_files})",
+            type="secondary",
+            use_container_width=True,
+            key="batch_btn_direct",
+        )
+
+        if btn_review or btn_direct:
+            # Leggi i byte una sola volta prima dei thread
+            payloads = [(f.name, f.getvalue()) for f in files]
+            prog = st.progress(0, text="⏳ Avvio elaborazione foto...")
+            results = [None] * len(payloads)
+
+            if use_ai:
+                done_count = 0
+                max_workers = min(4, len(payloads))
+                with ThreadPoolExecutor(max_workers=max_workers) as pool:
+                    fut_map = {
+                        pool.submit(ai_scanner.analizza_etichetta_safe, fname, fbytes): idx
+                        for idx, (fname, fbytes) in enumerate(payloads)
+                    }
+                    for fut in as_completed(fut_map):
+                        idx = fut_map[fut]
+                        results[idx] = fut.result()
+                        done_count += 1
+                        prog.progress(
+                            done_count / len(payloads),
+                            text=f"✨ IA Vision: analizzate {done_count} di {len(payloads)} etichette...",
+                        )
+            else:
+                for idx, (fname, fbytes) in enumerate(payloads):
+                    results[idx] = {
+                        "filename": fname,
+                        "ok": False,
+                        "dati": {
+                            "nome": "", "azienda": "", "annata": "", "vitigno": "", "gradi": "",
+                            "formato": "0.75", "tipo_cat": "⚠️ DA CATALOGARE", "tipo_vino": "Fermo",
+                            "zucchero": "N.S.", "provenienza": "", "temperatura_servizio": "",
+                            "abbinamenti": "", "beva_da": None, "beva_a": None, "note": "",
+                        },
+                        "errore": None,
+                        "image_bytes": fbytes,
+                    }
+                    prog.progress((idx + 1) / len(payloads), text=f"📸 Preparazione {idx + 1} di {len(payloads)}...")
+
+            prog.empty()
+
+            if btn_direct:
+                salvati = []
+                prog_save = st.progress(0, text="💾 Salvataggio bottiglie in cantina...")
+                for i, r in enumerate(results):
+                    item = dict(r["dati"])
+                    item["_filename"] = r["filename"]
+                    ok_s, nome_s = _salva_bottiglia_da_batch(
+                        tid, tipo_dest, item, r["image_bytes"],
+                        sede_def, colloc_def, prezzo_def, qta_def
+                    )
+                    if ok_s:
+                        salvati.append(nome_s)
+                    prog_save.progress((i + 1) / len(results), text=f"💾 Salvate {i + 1} di {len(results)} bottiglie...")
+                prog_save.empty()
+                _clear_data_caches()
+                st.session_state.pop("batch_review_items", None)
+                st.session_state["batch_up_ver"] = up_ver + 1
+                st.session_state["batch_last_saved"] = salvati
+                st.session_state["batch_last_tipo"] = tipo_dest
+                st.rerun()
+            else:
+                st.session_state["batch_review_items"] = results
+                st.session_state["batch_review_meta"] = {
+                    "tipo": tipo_dest,
+                    "sede": sede_def,
+                    "colloc": colloc_def,
+                    "qta": qta_def,
+                    "prezzo": prezzo_def,
+                }
+                st.rerun()
+
+    # Banner conferma dopo salvataggio completato
+    if st.session_state.get("batch_last_saved"):
+        saved_names = st.session_state.pop("batch_last_saved")
+        saved_tipo = st.session_state.pop("batch_last_tipo", "vini")
+        st.success(f"✅ **{len(saved_names)} bottiglie inserite in cantina!**")
+        with st.expander("📋 Elenco bottiglie aggiunte", expanded=True):
+            for nm in saved_names:
+                st.markdown(f"- 🍷 {nm}")
+        if st.button("🍷 Vai subito a I Miei Vini", type="primary", use_container_width=True, key="batch_go_vini"):
+            st.session_state.page = saved_tipo
+            st.rerun()
+
+    # Schermata di revisione rapida pre-salvataggio
+    review_items = st.session_state.get("batch_review_items")
+    if review_items:
+        meta = st.session_state.get("batch_review_meta") or {
+            "tipo": "vini", "sede": "Casa Principale", "colloc": "", "qta": 1, "prezzo": 0.0
+        }
+        st.markdown("---")
+        n_ok = sum(1 for r in review_items if r.get("ok"))
+        st.markdown(
+            f"<h3 style='color:{ACCENT};margin-bottom:4px;'>✅ Controllo rapido ({len(review_items)} bottiglie · {n_ok} lette da IA)</h3>",
+            unsafe_allow_html=True,
+        )
+        st.caption("Verifica o ritocca al volo i campi principali e premi **Salva tutte in Cantina** in fondo.")
+
+        tutti_vini = db.get_vini(tid) if meta["tipo"] == "vini" else db.get_mignon(tid)
+        cats_in_db = sorted(set(x.get("tipo_cat", "") for x in tutti_vini if x.get("tipo_cat")))
+        cats_full = list(dict.fromkeys(CATEGORIE_BASE + [c for c in cats_in_db if c not in CATEGORIE_BASE]))
+
+        with st.form("form_batch_review"):
+            edited_rows = []
+            for idx, r in enumerate(review_items):
+                d = r["dati"]
+                st.markdown(
+                    f"<div style='background:#1B1B1B;border:1px solid #2F2F2F;border-radius:10px;padding:10px 12px;margin-bottom:8px;'>"
+                    f"<span style='color:{ACCENT};font-weight:700;'>#{idx+1}</span> · "
+                    f"<span style='color:{TEXT_MUTED};font-size:0.85em;'>{_html.escape(r['filename'])}</span>"
+                    f"</div>",
+                    unsafe_allow_html=True,
+                )
+                c_img, c_fields = st.columns([1, 3])
+                with c_img:
+                    try:
+                        from PIL import ImageOps
+                        thumb = ImageOps.exif_transpose(Image.open(BytesIO(r["image_bytes"])))
+                        st.image(thumb, use_container_width=True)
+                    except Exception:
+                        st.caption("Anteprima non disponibile")
+                    includi = st.checkbox("Includi", value=True, key=f"br_inc_{idx}")
+                    if r.get("errore"):
+                        st.caption(f"⚠️ {r['errore'][:80]}")
+
+                with c_fields:
+                    r1a, r1b = st.columns(2)
+                    b_nome = r1a.text_input("🍷 Nome", value=d.get("nome", ""), key=f"br_nome_{idx}")
+                    b_az = r1b.text_input("🏭 Cantina", value=d.get("azienda", ""), key=f"br_az_{idx}")
+                    r2a, r2b, r2c = st.columns([1, 1, 2])
+                    b_ann = r2a.text_input("📅 Annata", value=d.get("annata", ""), key=f"br_ann_{idx}")
+                    b_qta = r2b.number_input("📦 Qta", min_value=0, value=int(meta["qta"]), step=1, key=f"br_qta_{idx}")
+                    if meta["tipo"] == "vini":
+                        cat_idx = cats_full.index(d.get("tipo_cat")) if d.get("tipo_cat") in cats_full else 0
+                        b_cat = r2c.selectbox("Categoria", cats_full, index=cat_idx, key=f"br_cat_{idx}")
+                    else:
+                        b_cat = "Mignon"
+                    r3a, r3b = st.columns(2)
+                    b_prezzo = r3a.number_input("💶 Prezzo €", min_value=0.0, value=float(meta["prezzo"]), step=0.5, key=f"br_pr_{idx}") if _is_titolare() else 0.0
+                    b_colloc = r3b.text_input("📦 Posizione", value=meta["colloc"], key=f"br_col_{idx}")
+
+                edited_rows.append((includi, idx, {
+                    **d,
+                    "_filename": r["filename"],
+                    "nome": b_nome,
+                    "azienda": b_az,
+                    "annata": b_ann,
+                    "qta": b_qta,
+                    "tipo_cat": b_cat,
+                    "prezzo": b_prezzo,
+                    "collocazione": b_colloc,
+                    "luogo": meta["sede"],
+                }))
+
+            sc1, sc2 = st.columns([2, 1])
+            salva_tutto = sc1.form_submit_button("💾 Salva tutte le bottiglie selezionate", type="primary", use_container_width=True)
+            annulla_lotto = sc2.form_submit_button("✖ Scarta lotto", use_container_width=True)
+
+            if annulla_lotto:
+                st.session_state.pop("batch_review_items", None)
+                st.session_state["batch_up_ver"] = up_ver + 1
+                st.rerun()
+
+            if salva_tutto:
+                selezionate = [(idx, row) for inc, idx, row in edited_rows if inc]
+                if not selezionate:
+                    st.warning("Nessuna bottiglia selezionata.")
+                else:
+                    salvati = []
+                    for idx, row in selezionate:
+                        ok_s, nome_s = _salva_bottiglia_da_batch(
+                            tid, meta["tipo"], row, review_items[idx]["image_bytes"],
+                            meta["sede"], meta["colloc"], meta["prezzo"], meta["qta"]
+                        )
+                        if ok_s:
+                            salvati.append(nome_s)
+                    _clear_data_caches()
+                    st.session_state.pop("batch_review_items", None)
+                    st.session_state["batch_up_ver"] = up_ver + 1
+                    st.session_state["batch_last_saved"] = salvati
+                    st.session_state["batch_last_tipo"] = meta["tipo"]
+                    st.rerun()
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # ROUTER PRINCIPALE
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -2370,6 +2691,7 @@ if ruolo == "superadmin" and st.session_state.tenant_view:
     page = st.session_state.page
     if page == "dashboard":     page_admin_dashboard(tenant)
     elif page == "novita":      page_novita()
+    elif page == "carica_rapido": page_caricamento_rapido(tenant)
     elif page == "vini":        grid_vini(tenant, "vini")
     elif page == "mignon":      grid_vini(tenant, "mignon")
     elif page == "movimenti":   analytics.render_page_movimenti(tenant, db, mostra_costi=True, accent=ACCENT)
@@ -2399,6 +2721,7 @@ else:
     page = st.session_state.page
     if page == "dashboard":     page_admin_dashboard(user)
     elif page == "novita":      page_novita()
+    elif page == "carica_rapido": page_caricamento_rapido(user)
     elif page == "vini":        grid_vini(user, "vini")
     elif page == "mignon":      grid_vini(user, "mignon")
     elif page == "movimenti":   analytics.render_page_movimenti(user, db, mostra_costi=_is_titolare(), accent=ACCENT)

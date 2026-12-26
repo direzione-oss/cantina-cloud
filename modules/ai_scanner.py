@@ -10,7 +10,7 @@ import base64
 import urllib.request
 import urllib.error
 from io import BytesIO
-from PIL import Image
+from PIL import Image, ImageOps
 import streamlit as st
 
 
@@ -50,7 +50,12 @@ def ai_disponibile() -> bool:
 
 
 def _prepare_jpeg_b64(image_bytes: bytes) -> str:
-    img = Image.open(BytesIO(image_bytes)).convert("RGB")
+    img = Image.open(BytesIO(image_bytes))
+    try:
+        img = ImageOps.exif_transpose(img)
+    except Exception:
+        pass
+    img = img.convert("RGB")
     img.thumbnail((1024, 1024))
     buf = BytesIO()
     img.save(buf, "JPEG", quality=82)
@@ -71,7 +76,7 @@ def _extract_json(raw_text: str) -> dict:
 
 def _call_gemini(b64_img: str, api_key: str) -> dict:
     last_err = None
-    for model in ("gemini-2.0-flash", "gemini-2.5-flash"):
+    for model in ("gemini-2.5-flash", "gemini-2.0-flash"):
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
         payload = {
             "contents": [
@@ -182,3 +187,39 @@ def analizza_etichetta(image_bytes: bytes) -> tuple[dict | None, str | None]:
         return cleaned, None
     except Exception as e:
         return None, f"Impossibile analizzare l'etichetta: {e}"
+
+
+def analizza_etichetta_safe(filename: str, image_bytes: bytes) -> dict:
+    """Wrapper thread-safe per analisi batch: non solleva mai eccezioni."""
+    dati, err = analizza_etichetta(image_bytes)
+    if dati:
+        return {
+            "filename": filename,
+            "ok": True,
+            "dati": dati,
+            "errore": None,
+            "image_bytes": image_bytes,
+        }
+    return {
+        "filename": filename,
+        "ok": False,
+        "dati": {
+            "nome": "",
+            "azienda": "",
+            "annata": "",
+            "vitigno": "",
+            "gradi": "",
+            "formato": "0.75",
+            "tipo_cat": "⚠️ DA CATALOGARE",
+            "tipo_vino": "Fermo",
+            "zucchero": "N.S.",
+            "provenienza": "",
+            "temperatura_servizio": "",
+            "abbinamenti": "",
+            "beva_da": None,
+            "beva_a": None,
+            "note": "",
+        },
+        "errore": err or "Errore sconosciuto",
+        "image_bytes": image_bytes,
+    }
