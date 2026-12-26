@@ -31,9 +31,11 @@ PROMPT_ETICHETTA = """Sei un sommelier esperto. Analizza l'immagine di questa et
   "beva_da": 2024,
   "beva_a": 2032,
   "note": "Breve nota degustativa (max 1 frase)",
-  "storia": "Breve storia e curiosità sulla cantina, sul territorio o su questo vino (2-3 frasi coinvolgenti per l'ospite, in italiano)"
+  "storia": "Breve storia e curiosità sulla cantina, sul territorio o su questo vino (2-3 frasi coinvolgenti per l'ospite, in italiano)",
+  "prezzo_indicativo": 25.0
 }
-Se un campo non è leggibile o determinabile, usa stringa vuota "" (o null per beva_da/beva_a)."""
+Per prezzo_indicativo inserisci il prezzo medio indicativo in euro in enoteca/online per questo formato (solo numero, oppure 0 se non determinabile).
+Se un campo non è leggibile o determinabile, usa stringa vuota "" (o null per beva_da/beva_a, 0 per prezzo_indicativo)."""
 
 
 def _get_key(name: str) -> str:
@@ -175,6 +177,22 @@ def analizza_etichetta(image_bytes: bytes) -> tuple[dict | None, str | None]:
             except Exception:
                 return None
 
+        def _clean_price(val):
+            try:
+                if val is None or val == "":
+                    return 0.0
+                if isinstance(val, (int, float)):
+                    return round(max(0.0, float(val)), 2)
+                s = str(val).replace("€", "").replace(",", ".").strip()
+                nums = re.findall(r"\d+(?:\.\d+)?", s)
+                if not nums:
+                    return 0.0
+                if len(nums) >= 2 and ("-" in s or "–" in s):
+                    return round((float(nums[0]) + float(nums[1])) / 2.0, 2)
+                return round(max(0.0, float(nums[0])), 2)
+            except Exception:
+                return 0.0
+
         cleaned = {
             "nome": str(data.get("nome") or "").strip(),
             "azienda": str(data.get("azienda") or "").strip(),
@@ -192,6 +210,7 @@ def analizza_etichetta(image_bytes: bytes) -> tuple[dict | None, str | None]:
             "beva_a": _clean_int(data.get("beva_a")),
             "note": str(data.get("note") or "").strip(),
             "storia": str(data.get("storia") or "").strip(),
+            "prezzo_indicativo": _clean_price(data.get("prezzo_indicativo")),
         }
         return cleaned, None
     except Exception as e:
@@ -229,6 +248,7 @@ def analizza_etichetta_safe(filename: str, image_bytes: bytes) -> dict:
             "beva_a": None,
             "note": "",
             "storia": "",
+            "prezzo_indicativo": 0.0,
         },
         "errore": err or "Errore sconosciuto",
         "image_bytes": image_bytes,
@@ -252,9 +272,11 @@ Ti fornisco i dati attualmente presenti di una bottiglia (ed eventualmente la su
   "beva_da": 2024,
   "beva_a": 2032,
   "note": "Breve nota degustativa e profilo organolettico (max 2 frasi, in italiano)",
-  "storia": "Storia della cantina, del territorio e/o curiosità storiche su questo specifico vino recuperate da fonti affidabili (2-4 frasi coinvolgenti per gli ospiti, in italiano)"
+  "storia": "Storia della cantina, del territorio e/o curiosità storiche su questo specifico vino recuperate da fonti affidabili (2-4 frasi coinvolgenti per gli ospiti, in italiano)",
+  "prezzo_indicativo": 25.0
 }
-Non inventare annate a caso se non sono note. Se un campo non è determinabile con ragionevole certezza, lascia stringa vuota "" (o null per beva_da/beva_a)."""
+Per prezzo_indicativo cerca il prezzo medio indicativo in euro in enoteca/online in Italia per questo vino e annata (solo numero, es. 28.5, oppure 0 se non trovabile).
+Non inventare annate a caso se non sono note. Se un campo non è determinabile con ragionevole certezza, lascia stringa vuota "" (o null per beva_da/beva_a, 0 per prezzo_indicativo)."""
 
 
 def _call_gemini_parts(parts: list, api_key: str, use_search: bool = False) -> dict:
@@ -364,6 +386,22 @@ def completa_dati_vino(vino: dict, image_bytes: bytes | None = None) -> tuple[di
             except Exception:
                 return None
 
+        def _clean_price(val):
+            try:
+                if val is None or val == "":
+                    return 0.0
+                if isinstance(val, (int, float)):
+                    return round(max(0.0, float(val)), 2)
+                s = str(val).replace("€", "").replace(",", ".").strip()
+                nums = re.findall(r"\d+(?:\.\d+)?", s)
+                if not nums:
+                    return 0.0
+                if len(nums) >= 2 and ("-" in s or "–" in s):
+                    return round((float(nums[0]) + float(nums[1])) / 2.0, 2)
+                return round(max(0.0, float(nums[0])), 2)
+            except Exception:
+                return 0.0
+
         cleaned = {
             "azienda": str(data.get("azienda") or "").strip(),
             "annata": str(data.get("annata") or "").strip(),
@@ -380,6 +418,7 @@ def completa_dati_vino(vino: dict, image_bytes: bytes | None = None) -> tuple[di
             "beva_a": _clean_int(data.get("beva_a")),
             "note": str(data.get("note") or "").strip(),
             "storia": str(data.get("storia") or "").strip(),
+            "prezzo_indicativo": _clean_price(data.get("prezzo_indicativo")),
         }
         return cleaned, None
     except Exception as e:

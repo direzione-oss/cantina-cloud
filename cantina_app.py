@@ -1668,8 +1668,13 @@ def form_vino(tenant_id, tipo="vini", vino_esistente=None):
                             proposti["beva_da"] = dati_ai["beva_da"]
                         if not int(v.get("beva_a") or 0) and dati_ai.get("beva_a"):
                             proposti["beva_a"] = dati_ai["beva_a"]
+                        p_ind = to_float(dati_ai.get("prezzo_indicativo") or 0)
+                        if p_ind > 0:
+                            st.session_state[f"{ai_edit_key}_mkt_price"] = p_ind
+                            if _is_titolare() and to_float(v.get("prezzo", 0)) <= 0:
+                                proposti["prezzo"] = p_ind
 
-                        if proposti:
+                        if proposti or p_ind > 0:
                             st.session_state[ai_edit_key] = proposti
                             st.session_state[ai_ver_key] = st.session_state.get(ai_ver_key, 0) + 1
                             st.rerun()
@@ -1678,9 +1683,10 @@ def form_vino(tenant_id, tipo="vini", vino_esistente=None):
                     else:
                         st.warning(err_ai)
 
-                if st.session_state.get(ai_edit_key):
+                if st.session_state.get(ai_edit_key) is not None or st.session_state.get(f"{ai_edit_key}_mkt_price"):
                     if ec2.button("↩ Annulla proposte IA", key=f"ai_enrich_clear_{tipo}_{v.get('id')}", use_container_width=True):
                         st.session_state.pop(ai_edit_key, None)
+                        st.session_state.pop(f"{ai_edit_key}_mkt_price", None)
                         st.session_state[ai_ver_key] = st.session_state.get(ai_ver_key, 0) + 1
                         st.rerun()
             else:
@@ -1691,8 +1697,9 @@ def form_vino(tenant_id, tipo="vini", vino_esistente=None):
             if val_ai not in (None, ""):
                 v[k_ai] = val_ai
 
-    if is_edit and st.session_state.get(ai_edit_key):
-        proposti_ai = st.session_state[ai_edit_key]
+    if is_edit and (st.session_state.get(ai_edit_key) or st.session_state.get(f"{ai_edit_key}_mkt_price")):
+        proposti_ai = st.session_state.get(ai_edit_key) or {}
+        mkt_price_ai = to_float(st.session_state.get(f"{ai_edit_key}_mkt_price") or 0)
         ai_filled_fields = set(proposti_ai.keys())
         for k_ai, val_ai in proposti_ai.items():
             if val_ai not in (None, ""):
@@ -1705,15 +1712,25 @@ def form_vino(tenant_id, tipo="vini", vino_esistente=None):
             "zucchero": "Zuccheri", "provenienza": "Provenienza",
             "temperatura_servizio": "Temp. servizio", "abbinamenti": "Abbinamenti",
             "beva_da": "Beva DA", "beva_a": "Beva A", "note": "Note", "storia": "Storia vino / cantina",
+            "prezzo": "Prezzo indicativo (€)",
         }
         righe_html = "".join(
             f"<div style='margin:3px 0;font-size:0.86em;'>"
             f"<span style='display:inline-block;background:#3B2A5A;color:#E9D8FD;border-radius:4px;padding:1px 6px;font-size:0.78em;font-weight:700;margin-right:6px;'>✨ IA</span>"
             f"<b style='color:#E9D8FD;'>{_nomi_campi.get(k, k)}:</b> "
-            f"<span style='color:#F6E05E;font-style:italic;'>{_html.escape(str(val))}</span>"
+            f"<span style='color:#F6E05E;font-style:italic;'>{_html.escape(f'€ {val:,.2f}' if k == 'prezzo' else str(val))}</span>"
             f"</div>"
             for k, val in proposti_ai.items()
         )
+        if mkt_price_ai > 0 and "prezzo" not in proposti_ai:
+            righe_html += (
+                f"<div style='margin:5px 0 2px;font-size:0.86em;'>"
+                f"<span style='display:inline-block;background:#2C4A3E;color:#9AE6B4;border-radius:4px;padding:1px 6px;font-size:0.78em;font-weight:700;margin-right:6px;'>💶 MERCATO</span>"
+                f"<b style='color:#C6F6D5;'>Prezzo indicativo online:</b> "
+                f"<span style='color:#F6E05E;font-style:italic;'>~ € {mkt_price_ai:,.2f}</span> "
+                f"<span style='color:#A0AEC0;font-size:0.85em;'>(il tuo prezzo attuale non è stato modificato)</span>"
+                f"</div>"
+            )
         st.markdown(
             f"<div style='background:linear-gradient(135deg,#1F182E 0%,#1E1B24 100%);"
             f"border:1.5px dashed #B794F4;border-radius:10px;padding:12px 14px;margin:8px 0 12px;'>"
@@ -1744,7 +1761,7 @@ def form_vino(tenant_id, tipo="vini", vino_esistente=None):
             gradi  = st.text_input(_lbl("% Gradi alcolici", "gradi"), v.get("gradi",""))
         with co2:
             if _is_titolare():
-                prezzo = st.number_input("💶 Prezzo Acquisto (€)", value=to_float(v.get("prezzo",0)), step=0.5)
+                prezzo = st.number_input(_lbl("💶 Prezzo Acquisto (€)", "prezzo"), value=to_float(v.get("prezzo",0)), step=0.5)
             else:
                 prezzo = to_float(v.get("prezzo", 0))
             prezzo_vendita = st.number_input("🏷️ Prezzo Carta / Vendita (€)", value=to_float(v.get("prezzo_vendita",0)), step=0.5, help="Mostrato nella Carta Vini QR e nel Portale Vendita")
@@ -1828,6 +1845,7 @@ def form_vino(tenant_id, tipo="vini", vino_esistente=None):
                         prezzo, "Modifica scheda", _current_actor_email()
                     )
                 st.session_state.pop(ai_edit_key, None)
+                st.session_state.pop(f"{ai_edit_key}_mkt_price", None)
                 st.session_state.pop(ai_ver_key, None)
             else:
                 res = db.insert_vino(tenant_id, payload) if tipo=="vini" else db.insert_mignon(tenant_id, payload)
@@ -2606,7 +2624,10 @@ def _salva_bottiglia_da_batch(tid: str, tipo: str, item: dict, img_bytes: bytes,
     final_luogo = (item.get("luogo") or sede_def or "Casa Principale").strip()
     db.add_sede(tid, final_luogo)
     qta_val = max(0, to_int(item.get("qta", qta_def)))
-    prezzo_val = max(0.0, to_float(item.get("prezzo", prezzo_def)))
+    raw_pr = item.get("prezzo")
+    if raw_pr is None or to_float(raw_pr) <= 0:
+        raw_pr = prezzo_def if to_float(prezzo_def) > 0 else item.get("prezzo_indicativo", 0.0)
+    prezzo_val = max(0.0, to_float(raw_pr))
     payload = {
         "nome": nome,
         "azienda": (item.get("azienda") or "").strip(),
@@ -2863,7 +2884,9 @@ def page_caricamento_rapido(tenant):
                     else:
                         b_cat = "Mignon"
                     r3a, r3b = st.columns(2)
-                    b_prezzo = r3a.number_input("💶 Prezzo €", min_value=0.0, value=float(meta["prezzo"]), step=0.5, key=f"br_pr_{idx}") if _is_titolare() else 0.0
+                    p_init = float(meta["prezzo"]) if float(meta["prezzo"]) > 0 else float(d.get("prezzo_indicativo") or 0.0)
+                    pr_lbl = "💶 Prezzo €  ✨ [IA]" if (float(meta["prezzo"]) <= 0 and float(d.get("prezzo_indicativo") or 0.0) > 0) else "💶 Prezzo €"
+                    b_prezzo = r3a.number_input(pr_lbl, min_value=0.0, value=p_init, step=0.5, key=f"br_pr_{idx}") if _is_titolare() else 0.0
                     b_colloc = r3b.text_input("📦 Posizione", value=meta["colloc"], key=f"br_col_{idx}")
 
                 edited_rows.append((includi, idx, {
