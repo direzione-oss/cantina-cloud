@@ -815,6 +815,63 @@ def salva_img_cloud(uploaded_file, folder: str) -> str:
         st.error(f"Errore upload immagine: {e}")
         return ""
 
+
+def ruota_foto_vino(v: dict, gradi: int, tipo: str | None = None) -> bool:
+    """Ruota la foto di un vino/mignon (gradi: +90=SX, -90=DX), salva un nuovo file (cache-busting) e aggiorna il DB."""
+    foto_url = str(v.get("foto_url") or "").strip()
+    if not foto_url:
+        return False
+    try:
+        from PIL import ImageOps
+        local_path = db.resolve_image_path(foto_url)
+        if local_path:
+            img = Image.open(local_path)
+        elif foto_url.startswith(("http://", "https://")):
+            req = urllib.request.Request(foto_url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                img = Image.open(BytesIO(resp.read()))
+        else:
+            st.error("Impossibile trovare il file immagine da ruotare.")
+            return False
+
+        try:
+            img = ImageOps.exif_transpose(img)
+        except Exception:
+            pass
+        if img.mode != "RGB":
+            img = img.convert("RGB")
+        img = img.rotate(gradi, expand=True)
+        img.thumbnail((900, 900))
+        buf = BytesIO()
+        img.save(buf, "JPEG", quality=82, optimize=True)
+
+        # Determina cartella/tabella (vini vs mignon)
+        if tipo is None:
+            tipo = "mignon" if (v.get("tipo_cat") == "Mignon" or "/mignon/" in foto_url) else "vini"
+        folder = "mignon" if tipo == "mignon" else "vini"
+        new_fname = f"img_{uuid.uuid4().hex[:12]}.jpg"
+        new_url = db.upload_image(buf.getvalue(), new_fname, folder)
+
+        tid = v.get("tenant_id") or (st.session_state.get("tenant_view") or st.session_state.get("user") or {}).get("id")
+        if tipo == "mignon":
+            db.update_mignon(v["id"], tid, {"foto_url": new_url})
+        else:
+            db.update_vino(v["id"], tid, {"foto_url": new_url})
+
+        # Rimuove la vecchia foto locale per non lasciare file orfani
+        if local_path and os.path.isfile(local_path):
+            try:
+                os.remove(local_path)
+            except Exception:
+                pass
+
+        v["foto_url"] = new_url
+        _clear_data_caches()
+        return True
+    except Exception as e:
+        st.error(f"Errore rotazione immagine: {e}")
+        return False
+
 def pp(t):
     """Sanitizza testo per FPDF (latin-1): rimuove/sostituisce caratteri non supportati."""
     return (str(t)
@@ -1386,6 +1443,13 @@ def dialog_scheda(v):
     with c1:
         if v.get("foto_url"):
             st.image(v["foto_url"], use_container_width=True)
+            rc1, rc2 = st.columns(2)
+            if rc1.button("↺ SX 90°", key=f"dlg_rot_sx_{v.get('id')}", use_container_width=True):
+                if ruota_foto_vino(v, 90):
+                    st.rerun()
+            if rc2.button("↻ DX 90°", key=f"dlg_rot_dx_{v.get('id')}", use_container_width=True):
+                if ruota_foto_vino(v, -90):
+                    st.rerun()
         else:
             st.markdown("<div style='text-align:center;padding:40px;color:#666;font-size:2em;'>📷</div>", unsafe_allow_html=True)
     with c2:
@@ -1537,21 +1601,33 @@ def form_vino(tenant_id, tipo="vini", vino_esistente=None):
                 st.caption("✨ *AI Scan Etichetta disponibile dal piano **Pro** (sezione Abbonamento).*")
 
     if is_edit:
+        # Anteprima foto + rotazione rapida (fuori dallo st.form per click immediato)
+        if v.get("foto_url"):
+            p_img, p_act = st.columns([1, 3])
+            with p_img:
+                st.image(v["foto_url"], width=110)
+            with p_act:
+                st.markdown(f"<div style='font-size:0.84em;color:{TEXT_MUTED};margin-bottom:6px;'>📸 Foto attuale — ruota se storta</div>", unsafe_allow_html=True)
+                rb1, rb2 = st.columns(2)
+                if rb1.button("↺ Ruota SX 90°", key=f"edit_rot_sx_{tipo}_{v.get('id')}", use_container_width=True):
+                    if ruota_foto_vino(v, 90, tipo=tipo):
+                        st.rerun()
+                if rb2.button("↻ Ruota DX 90°", key=f"edit_rot_dx_{tipo}_{v.get('id')}", use_container_width=True):
+                    if ruota_foto_vino(v, -90, tipo=tipo):
+                        st.rerun()
+
         with st.container():
             if can_ai_form:
                 ec1, ec2 = st.columns([2, 1])
                 if ec1.button("✨ Cerca info con IA e compila dati mancanti", key=f"ai_enrich_btn_{tipo}_{v.get('id')}", use_container_width=True, type="secondary"):
                     img_b = None
-                    f_url = str(v.get("foto_url") or "")
-                    if f_url.startswith("app/static/"):
-                        rel_p = f_url.replace("app/static/", "", 1)
-                        local_p = os.path.join(os.environ.get("DATA_DIR", "/app/storage"), "images", rel_p)
-                        if os.path.exists(local_p):
-                            try:
-                                with open(local_p, "rb") as _fp:
-                                    img_b = _fp.read()
-                            except Exception:
-                                img_b = None
+                    local_p = db.resolve_image_path(str(v.get("foto_url") or ""))
+                    if local_p and os.path.exists(local_p):
+                        try:
+                            with open(local_p, "rb") as _fp:
+                                img_b = _fp.read()
+                        except Exception:
+                            img_b = None
                     with st.spinner("✨ Ricerca informazioni sul vino in corso..."):
                         dati_ai, err_ai = ai_scanner.completa_dati_vino(v, image_bytes=img_b)
                     if dati_ai:
