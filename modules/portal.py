@@ -198,9 +198,7 @@ def render_lista_qr(tenant: dict, tutti_vini: list[dict], lista_luogo: str, cate
                 storia_txt = _html.escape(str(v.get("storia") or "").strip())
                 giudizio = _html.escape(str(v.get("giudizio") or "").strip())
                 mat_lbl, _ = stato_maturazione(v.get("beva_da"), v.get("beva_a"))
-                beva_da, beva_a = v.get("beva_da"), v.get("beva_a")
-                beva_range = f" ({beva_da}–{beva_a})" if (beva_da and beva_a) else (f" (dal {beva_da})" if beva_da else (f" (fino al {beva_a})" if beva_a else ""))
-                mat_full = f"{_html.escape(mat_lbl)}{_html.escape(beva_range)}" if mat_lbl else ""
+                mat_full = _html.escape(mat_lbl) if mat_lbl else ""
 
                 foto = _html.escape(str(v.get("foto_url", "")), quote=True)
                 thumb_html = f'<img class="wine-thumb" src="{foto}" alt=""/>' if foto else '<div class="wine-thumb-empty">🍷</div>'
@@ -216,30 +214,25 @@ def render_lista_qr(tenant: dict, tutti_vini: list[dict], lista_luogo: str, cate
                     )
                     wa_html = f'<a class="wa-pill" href="https://wa.me/{wa_phone}?text={wa_txt}" target="_blank">📲 Richiedi</a>'
 
-                st.markdown(
-                    f"""
-                    <div class="wine-row">
-                        {thumb_html}
-                        <div class="wine-info">
-                            <div class="wine-nome">{nome}</div>
-                            {f'<div class="wine-sub">{sub}</div>' if sub else ''}
-                            {f'<div class="wine-origin">🌍 {prov}</div>' if prov else ''}
-                            <div class="wine-meta">{meta}</div>
-                            {f'<div class="wine-pair">🍽️ <b>Abbinamenti:</b> {abbin}</div>' if abbin else ''}
-                            {f'<div style="font-size:0.74em;color:#bdb5a8;margin-top:3px;">⏳ {mat_full}</div>' if mat_full else ''}
-                            {f'<div class="wine-note">📝 {note_deg}</div>' if note_deg else ''}
-                            {f'<div class="wine-story"><div class="wine-story-title">🏛️ Storia & Cantina</div>{storia_txt}</div>' if storia_txt else ''}
-                            {f'<div class="wine-giudizio">⭐ Note d’assaggio: {giudizio}</div>' if giudizio else ''}
-                        </div>
-                        <div class="wine-right">
-                            {price_html}
-                            <div class="wine-qta">{q} bott.</div>
-                            {wa_html}
-                        </div>
-                    </div>
-                    """,
-                    unsafe_allow_html=True,
+                info_parts = [
+                    f'<div class="wine-nome">{nome}</div>',
+                    f'<div class="wine-sub">{sub}</div>' if sub else "",
+                    f'<div class="wine-origin">🌍 {prov}</div>' if prov else "",
+                    f'<div class="wine-meta">{meta}</div>',
+                    f'<div class="wine-pair">🍽️ <b>Abbinamenti:</b> {abbin}</div>' if abbin else "",
+                    f'<div style="font-size:0.74em;color:#bdb5a8;margin-top:3px;">⏳ {mat_full}</div>' if mat_full else "",
+                    f'<div class="wine-note">📝 {note_deg}</div>' if note_deg else "",
+                    f'<div class="wine-story"><div class="wine-story-title">🏛️ Storia &amp; Cantina</div>{storia_txt}</div>' if storia_txt else "",
+                    f'<div class="wine-giudizio">⭐ Note d’assaggio: {giudizio}</div>' if giudizio else "",
+                ]
+                info_html = "".join(p for p in info_parts if p)
+                right_html = f'{price_html}<div class="wine-qta">{q} bott.</div>{wa_html}'
+                row_html = (
+                    f'<div class="wine-row">{thumb_html}'
+                    f'<div class="wine-info">{info_html}</div>'
+                    f'<div class="wine-right">{right_html}</div></div>'
                 )
+                st.markdown(row_html, unsafe_allow_html=True)
 
     st.markdown(
         '<div style="border-top:1px solid #2a1a1a;margin-top:24px;padding:28px 20px 12px;text-align:center;">'
