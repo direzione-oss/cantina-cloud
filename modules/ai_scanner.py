@@ -76,7 +76,7 @@ def _extract_json(raw_text: str) -> dict:
 
 def _call_gemini(b64_img: str, api_key: str) -> dict:
     last_err = None
-    for model in ("gemini-2.5-flash", "gemini-2.0-flash"):
+    for model in ("gemini-flash-latest", "gemini-3-flash-preview", "gemini-flash-lite-latest"):
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
         payload = {
             "contents": [
@@ -99,12 +99,19 @@ def _call_gemini(b64_img: str, api_key: str) -> dict:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=25) as resp:
+            with urllib.request.urlopen(req, timeout=30) as resp:
                 body = json.loads(resp.read().decode("utf-8"))
             text = body["candidates"][0]["content"]["parts"][0]["text"]
             return _extract_json(text)
+        except urllib.error.HTTPError as e:
+            try:
+                err_body = e.read().decode("utf-8", errors="ignore")[:220]
+            except Exception:
+                err_body = ""
+            last_err = f"{model} HTTP {e.code}: {err_body or e.reason}"
+            continue
         except Exception as e:
-            last_err = e
+            last_err = f"{model}: {e}"
             continue
     raise RuntimeError(f"Gemini Vision errore: {last_err}")
 
