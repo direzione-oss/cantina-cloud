@@ -300,10 +300,11 @@ div[role="tooltip"],
 
 /* ── MISC ── */
 hr {{ border-color: #2A2A2A !important; margin: 20px 0 !important; }}
-::-webkit-scrollbar {{ width: 6px; }}
-::-webkit-scrollbar-track {{ background: {BG_DARK}; }}
-::-webkit-scrollbar-thumb {{ background: #3A3A3A; border-radius: 3px; }}
-::-webkit-scrollbar-thumb:hover {{ background: {PRIMARY}; }}
+* {{ scrollbar-width: auto; scrollbar-color: {PRIMARY} #181818; }}
+::-webkit-scrollbar {{ width: 12px; height: 12px; }}
+::-webkit-scrollbar-track {{ background: #181818; border-radius: 6px; }}
+::-webkit-scrollbar-thumb {{ background: {PRIMARY}; border-radius: 6px; border: 2px solid #181818; }}
+::-webkit-scrollbar-thumb:hover {{ background: {ACCENT}; }}
 
 /* ── PORTALE ── */
 .portale-hero {{
@@ -2162,97 +2163,98 @@ def grid_vini(tenant, tipo="vini"):
         if pa3.button("Succ. →", disabled=(pg >= n_pag-1), key=f"pag_next_{tipo}", use_container_width=True):
             st.session_state.inv_pagina = pg + 1; st.rerun()
 
-    cols = st.columns(3)
-    for j, v in enumerate(vini_pag):
-        with cols[j % 3]:
-            q = to_int(v.get("qta",0))
-            cat = v.get("tipo_cat","")
-            loc = v.get("luogo","")
-            coll= v.get("collocazione","")
+    with st.container(height=680, border=True):
+        cols = st.columns(3)
+        for j, v in enumerate(vini_pag):
+            with cols[j % 3]:
+                q = to_int(v.get("qta",0))
+                cat = v.get("tipo_cat","")
+                loc = v.get("luogo","")
+                coll= v.get("collocazione","")
 
-            # XSS guard: escape tutti i dati utente prima di inserirli in HTML
-            _nome = _html.escape(str(v.get('nome', '')))
-            _cat  = _html.escape(str(cat))
-            _az   = _html.escape(str(v.get('azienda', '')))
-            _ann  = _html.escape(str(v.get('annata', '')))
-            _loc  = _html.escape(str(loc))
-            _cll  = _html.escape(str(coll))
-            _fmt  = _html.escape(str(v.get('formato', '0.75 L')))
-            _giud = _html.escape(str(v.get('giudizio', '')[:50]))
+                # XSS guard: escape tutti i dati utente prima di inserirli in HTML
+                _nome = _html.escape(str(v.get('nome', '')))
+                _cat  = _html.escape(str(cat))
+                _az   = _html.escape(str(v.get('azienda', '')))
+                _ann  = _html.escape(str(v.get('annata', '')))
+                _loc  = _html.escape(str(loc))
+                _cll  = _html.escape(str(coll))
+                _fmt  = _html.escape(str(v.get('formato', '0.75 L')))
+                _giud = _html.escape(str(v.get('giudizio', '')[:50]))
 
-            st.markdown(f"""
-            <div class="wine-card">
-                <div class="wine-card-header">
-                    {_nome}
-                    <span class="wine-badge">{_cat}</span>
+                st.markdown(f"""
+                <div class="wine-card">
+                    <div class="wine-card-header">
+                        {_nome}
+                        <span class="wine-badge">{_cat}</span>
+                    </div>
+                """, unsafe_allow_html=True)
+
+                if v.get("foto_url"): st.image(v["foto_url"], use_container_width=True)
+
+                vid_short = str(v.get('id',''))[:8]
+                _prezzo = to_float(v.get('prezzo', 0))
+                _prezzo_v = to_float(v.get('prezzo_vendita', 0))
+                _soglia = to_int(v.get('soglia_minima', 0))
+                _mat_lbl, _ = analytics.stato_maturazione(v.get("beva_da"), v.get("beva_a"))
+                _qta_color = '#C9A84C' if q > 3 else ('#f59e0b' if q > 0 else '#ef4444')
+                _price_line = (
+                    f'<div style="font-size:1.2em;font-weight:700;color:{ACCENT};">&#8364; {_prezzo:,.2f}'
+                    + (f' <span style="font-size:0.65em;color:#888;font-weight:400;">(carta: € {_prezzo_v:,.2f})</span>' if _prezzo_v > 0 else '')
+                    + '</div>'
+                ) if _is_titolare() else (
+                    f'<div style="font-size:1.1em;font-weight:700;color:{ACCENT};">Carta: &#8364; {_prezzo_v:,.2f}</div>' if _prezzo_v > 0 else ''
+                )
+                _soglia_html = (f' <span style="color:#f59e0b;font-size:0.78em;font-weight:600;">⚠️ sotto scorta</span>' if (_soglia > 0 and q <= _soglia) else '')
+                _mat_html = (f'<div style="font-size:0.74em;color:#bbb;margin-top:3px;">{_html.escape(_mat_lbl)}</div>' if _mat_lbl else '')
+                _loc_html = (f'<div style="font-size:0.78em;color:{TEXT_MUTED};">&#128205; {_loc}'
+                             + (f' &middot; {_cll}' if _cll else '') + '</div>') if _loc else ''
+                _giud_html = (f'<div style="font-size:0.78em;color:#d97706;margin-top:4px;font-style:italic;">🍷 {_giud}…</div>'
+                              if v.get("giudizio") else '')
+                st.markdown(f"""
+                <div style="padding:10px 12px;">
+                    <div style="font-size:0.7em;color:#888;font-family:monospace;margin-bottom:4px;">ID: {vid_short}</div>
+                    {_price_line}
+                    <div style="color:{TEXT_MUTED};font-size:0.8em;">{_az} &middot; {_ann}</div>
+                    <div style="margin-top:6px;font-size:0.82em;">
+                        🍾 {_fmt} &nbsp;|&nbsp;
+                        📦 Qta: <b style="color:{_qta_color};">{q}</b>{_soglia_html}
+                    </div>
+                    {_mat_html}
+                    {_loc_html}
+                    {_giud_html}
                 </div>
-            """, unsafe_allow_html=True)
+                """, unsafe_allow_html=True)
+                st.markdown("</div>", unsafe_allow_html=True)
 
-            if v.get("foto_url"): st.image(v["foto_url"], use_container_width=True)
-
-            vid_short = str(v.get('id',''))[:8]
-            _prezzo = to_float(v.get('prezzo', 0))
-            _prezzo_v = to_float(v.get('prezzo_vendita', 0))
-            _soglia = to_int(v.get('soglia_minima', 0))
-            _mat_lbl, _ = analytics.stato_maturazione(v.get("beva_da"), v.get("beva_a"))
-            _qta_color = '#C9A84C' if q > 3 else ('#f59e0b' if q > 0 else '#ef4444')
-            _price_line = (
-                f'<div style="font-size:1.2em;font-weight:700;color:{ACCENT};">&#8364; {_prezzo:,.2f}'
-                + (f' <span style="font-size:0.65em;color:#888;font-weight:400;">(carta: € {_prezzo_v:,.2f})</span>' if _prezzo_v > 0 else '')
-                + '</div>'
-            ) if _is_titolare() else (
-                f'<div style="font-size:1.1em;font-weight:700;color:{ACCENT};">Carta: &#8364; {_prezzo_v:,.2f}</div>' if _prezzo_v > 0 else ''
-            )
-            _soglia_html = (f' <span style="color:#f59e0b;font-size:0.78em;font-weight:600;">⚠️ sotto scorta</span>' if (_soglia > 0 and q <= _soglia) else '')
-            _mat_html = (f'<div style="font-size:0.74em;color:#bbb;margin-top:3px;">{_html.escape(_mat_lbl)}</div>' if _mat_lbl else '')
-            _loc_html = (f'<div style="font-size:0.78em;color:{TEXT_MUTED};">&#128205; {_loc}'
-                         + (f' &middot; {_cll}' if _cll else '') + '</div>') if _loc else ''
-            _giud_html = (f'<div style="font-size:0.78em;color:#d97706;margin-top:4px;font-style:italic;">🍷 {_giud}…</div>'
-                          if v.get("giudizio") else '')
-            st.markdown(f"""
-            <div style="padding:10px 12px;">
-                <div style="font-size:0.7em;color:#888;font-family:monospace;margin-bottom:4px;">ID: {vid_short}</div>
-                {_price_line}
-                <div style="color:{TEXT_MUTED};font-size:0.8em;">{_az} &middot; {_ann}</div>
-                <div style="margin-top:6px;font-size:0.82em;">
-                    🍾 {_fmt} &nbsp;|&nbsp;
-                    📦 Qta: <b style="color:{_qta_color};">{q}</b>{_soglia_html}
-                </div>
-                {_mat_html}
-                {_loc_html}
-                {_giud_html}
-            </div>
-            """, unsafe_allow_html=True)
-            st.markdown("</div>", unsafe_allow_html=True)
-
-            # Azioni
-            a1,a2,a3,a4,a5,a6 = st.columns(6)
-            if a1.button("−", key=f"m_{tipo}_{v['id']}", help="Decrementa"):
-                nuova_q = max(0, q - 1)
-                if tipo == "vini":
-                    db.update_vino(v["id"], tid, {"qta": nuova_q})
-                else:
-                    db.update_mignon(v["id"], tid, {"qta": nuova_q})
-                if q > 0:
-                    db.log_movimento(tid, v["id"], v.get("nome",""), "scarico", -1, nuova_q, _prezzo, "Scarico rapido (-)", _current_actor_email())
-                _clear_data_caches(); st.rerun()
-            if a2.button("+", key=f"p_{tipo}_{v['id']}", help="Incrementa"):
-                nuova_q = q + 1
-                if tipo == "vini":
-                    db.update_vino(v["id"], tid, {"qta": nuova_q})
-                else:
-                    db.update_mignon(v["id"], tid, {"qta": nuova_q})
-                db.log_movimento(tid, v["id"], v.get("nome",""), "carico", +1, nuova_q, _prezzo, "Carico rapido (+)", _current_actor_email())
-                _clear_data_caches(); st.rerun()
-            if a3.button("✏️", key=f"e_{tipo}_{v['id']}", help="Modifica"):
-                st.session_state.id_modifica = v["id"]; st.rerun()
-            if a4.button("📖", key=f"s_{tipo}_{v['id']}", help="Scheda"):
-                dialog_scheda(v)
-            if a5.button("🍷", key=f"sta_{tipo}_{v['id']}", help="Stappa") and tipo=="vini":
-                dialog_stappa(v, tid, tipo)
-            if _is_titolare():
-                if a6.button("🗑️", key=f"del_{tipo}_{v['id']}", help="Elimina"):
-                    dialog_delete(v, tipo)
+                # Azioni
+                a1,a2,a3,a4,a5,a6 = st.columns(6)
+                if a1.button("−", key=f"m_{tipo}_{v['id']}", help="Decrementa"):
+                    nuova_q = max(0, q - 1)
+                    if tipo == "vini":
+                        db.update_vino(v["id"], tid, {"qta": nuova_q})
+                    else:
+                        db.update_mignon(v["id"], tid, {"qta": nuova_q})
+                    if q > 0:
+                        db.log_movimento(tid, v["id"], v.get("nome",""), "scarico", -1, nuova_q, _prezzo, "Scarico rapido (-)", _current_actor_email())
+                    _clear_data_caches(); st.rerun()
+                if a2.button("+", key=f"p_{tipo}_{v['id']}", help="Incrementa"):
+                    nuova_q = q + 1
+                    if tipo == "vini":
+                        db.update_vino(v["id"], tid, {"qta": nuova_q})
+                    else:
+                        db.update_mignon(v["id"], tid, {"qta": nuova_q})
+                    db.log_movimento(tid, v["id"], v.get("nome",""), "carico", +1, nuova_q, _prezzo, "Carico rapido (+)", _current_actor_email())
+                    _clear_data_caches(); st.rerun()
+                if a3.button("✏️", key=f"e_{tipo}_{v['id']}", help="Modifica"):
+                    st.session_state.id_modifica = v["id"]; st.rerun()
+                if a4.button("📖", key=f"s_{tipo}_{v['id']}", help="Scheda"):
+                    dialog_scheda(v)
+                if a5.button("🍷", key=f"sta_{tipo}_{v['id']}", help="Stappa") and tipo=="vini":
+                    dialog_stappa(v, tid, tipo)
+                if _is_titolare():
+                    if a6.button("🗑️", key=f"del_{tipo}_{v['id']}", help="Elimina"):
+                        dialog_delete(v, tipo)
 
 def page_admin_portale(tenant):
     tid = tenant["id"]
