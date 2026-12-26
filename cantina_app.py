@@ -2127,10 +2127,16 @@ def grid_vini(tenant, tipo="vini"):
                 cat_f = fc3.selectbox("🏷️ Categoria", ["TUTTI", "⚠️ Nessuna categoria"] + cats)
                 formati = sorted(set(v.get("formato","") for v in data if v.get("formato")))
                 fmt_f = fc4.selectbox("🍾 Formato", ["TUTTI", "⚠️ Nessun formato"] + formati)
-                ai_f = st.selectbox(
+                fc5, fc6 = st.columns(2)
+                ai_f = fc5.selectbox(
                     "✨ Analisi IA",
                     ["TUTTI", "✨ Non analizzati con IA", "✅ Già analizzati con IA"],
                     key=f"flt_ai_{tipo}",
+                )
+                storia_f = fc6.selectbox(
+                    "🏛️ Note storiche",
+                    ["TUTTI", "⚠️ Senza note storiche", "✅ Con note storiche"],
+                    key=f"flt_storia_{tipo}",
                 )
 
         with top_c2:
@@ -2175,6 +2181,12 @@ def grid_vini(tenant, tipo="vini"):
             elif ai_f == "✅ Già analizzati con IA" and not _is_analizzato_ia(v):
                 continue
 
+            storia_v = str(v.get("storia") or "").strip()
+            if storia_f == "⚠️ Senza note storiche" and storia_v:
+                continue
+            elif storia_f == "✅ Con note storiche" and not storia_v:
+                continue
+
             q = to_int(v.get("qta",0))
             cat_v = str(v.get("tipo_cat") or "").strip()
             if cat_f == "TUTTI":
@@ -2192,7 +2204,7 @@ def grid_vini(tenant, tipo="vini"):
         n_tot   = len(vini_f)
         n_pag   = max(1, (n_tot + PER_PAG - 1) // PER_PAG)
 
-        _filtro_key = f"{tipo}|{txt}|{luogo_f}|{cat_f}|{fmt_f}|{ai_f}"
+        _filtro_key = f"{tipo}|{txt}|{luogo_f}|{cat_f}|{fmt_f}|{ai_f}|{storia_f}"
         if st.session_state.get("inv_tipo_key") != _filtro_key:
             st.session_state.inv_pagina  = 0
             st.session_state.inv_tipo_key = _filtro_key
