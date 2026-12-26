@@ -1204,15 +1204,17 @@ def genera_pdf_etichette(lista, titolo="Etichette", num_offset=0):
         pdf.set_text_color(0, 0, 0)
         pdf.cell(E_W - 4, 10, f"#{num}", 0, 0, "L")
 
-        # Foto bottiglia (se disponibile)
+        # Foto bottiglia centrata e contenuta nel box (nessuno sbordo anche per foto panoramiche)
         foto_url = v.get("foto_url", "")
         img_y = y + 18
-        img_h = 38
+        box_h = 38.0
+        box_w = E_W - 8.0  # 4mm margine SX e DX
         if foto_url:
+            tmp_path = None
             try:
                 local_path = db.resolve_image_path(foto_url)
                 if local_path:
-                    pdf.image(local_path, x=x + E_W/2 - 12, y=img_y, h=img_h)
+                    src_path = local_path
                 elif foto_url.startswith(("http://", "https://")):
                     req = urllib.request.Request(foto_url, headers={"User-Agent": "Mozilla/5.0"})
                     with urllib.request.urlopen(req, timeout=5) as resp:
@@ -1220,14 +1222,32 @@ def genera_pdf_etichette(lista, titolo="Etichette", num_offset=0):
                     tmp = tempfile.NamedTemporaryFile(suffix=".jpg", delete=False)
                     tmp.write(img_data)
                     tmp.close()
-                    pdf.image(tmp.name, x=x + E_W/2 - 12, y=img_y, h=img_h)
-                    os.unlink(tmp.name)
+                    tmp_path = tmp.name
+                    src_path = tmp_path
                 else:
                     raise FileNotFoundError("Immagine locale non trovata")
+
+                with Image.open(src_path) as _im:
+                    iw, ih = _im.size
+                if iw > 0 and ih > 0:
+                    scale = min(box_w / iw, box_h / ih)
+                    draw_w = iw * scale
+                    draw_h = ih * scale
+                else:
+                    draw_w, draw_h = box_w, box_h
+                draw_x = x + (E_W - draw_w) / 2.0
+                draw_y = img_y + (box_h - draw_h) / 2.0
+                pdf.image(src_path, x=draw_x, y=draw_y, w=draw_w, h=draw_h)
             except Exception:
                 # Se fallisce, metti placeholder
                 pdf.set_xy(x + 2, img_y + 10)
                 pdf.set_font("Arial", "", 8)
+            finally:
+                if tmp_path and os.path.exists(tmp_path):
+                    try:
+                        os.unlink(tmp_path)
+                    except Exception:
+                        pass
                 pdf.set_text_color(180, 180, 180)
                 pdf.cell(E_W - 4, 5, "(no foto)", 0, 0, "C")
         else:
