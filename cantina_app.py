@@ -602,14 +602,94 @@ def _banner_trial(user: dict):
         pass
 
 
+NOVITA_PROGRAMMA = [
+    ("🤖", "Scansione AI Etichette", "Fotografa la bottiglia e compila in automatico nome, azienda, annata, vitigno, gradi e note di degustazione.", "NUOVO"),
+    ("📜", "Storico Movimenti & Audit", "Traccia ogni carico, scarico, degustazione e variazione di giacenza con data, sede e operatore.", "NUOVO"),
+    ("🌐", "Portale Vendita & Carta QR 2.0", "Carta dei vini pubblica consultabile da smartphone con filtri, prezzi e QR code dedicato per ogni sede.", "AGGIORNATO"),
+    ("📊", "Alert Sotto-Scorta & Maturazione", "Avvisi automatici in dashboard per bottiglie in esaurimento e finestre di bevibilità ottimali.", "NUOVO"),
+    ("📥", "Import / Export Excel & PDF", "Esporta listini professionali in PDF o Excel e importa massivamente la tua cantina da fogli di calcolo.", "NUOVO"),
+    ("👥", "Gestione Team & Staff", "Invita Sommelier e collaboratori con permessi dedicati, mantenendo riservati i valori economici.", "NUOVO"),
+    ("💳", "Nuovi Piani & Abbonamenti", "14 giorni gratis, poi Base €2/mese, Pro €5/mese, Enterprise €10/mese con attivazione rapida.", "AGGIORNATO"),
+    ("🔒", "Infrastruttura 100% VPS Privata", "Database e archivio fotografico ospitati interamente su server dedicato, veloce e indipendente.", "SICUREZZA"),
+]
+
+
+def _render_novita_html(cols_css: str = "repeat(2, minmax(0, 1fr))") -> str:
+    cards = []
+    for icon, titolo, desc, tag in NOVITA_PROGRAMMA:
+        tag_bg = f"{PRIMARY}44" if tag == "NUOVO" else (f"{ACCENT}26" if tag == "AGGIORNATO" else "#14532d44")
+        tag_col = "#f8b4b4" if tag == "NUOVO" else (ACCENT if tag == "AGGIORNATO" else "#4ade80")
+        cards.append(f"""
+        <div style="background:{CARD_BG};border:1px solid #2A2A2A;border-left:3px solid {PRIMARY};
+                    border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:6px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                <div style="font-weight:600;font-size:0.95em;color:{TEXT_MAIN};">{icon} {titolo}</div>
+                <span style="font-size:0.68em;font-weight:700;letter-spacing:0.5px;padding:2px 8px;
+                             border-radius:999px;background:{tag_bg};color:{tag_col};white-space:nowrap;">{tag}</span>
+            </div>
+            <div style="font-size:0.83em;color:#BDB8B0;line-height:1.45;">{desc}</div>
+        </div>
+        """)
+    return f"""
+    <div style="display:grid;grid-template-columns:{cols_css};gap:12px;margin-top:12px;">
+        {''.join(cards)}
+    </div>
+    """
+
+
+def page_novita():
+    st.markdown(f"""
+    <div style="background:linear-gradient(135deg, {PRIMARY}33, #1A1A1A);border:1px solid {PRIMARY}55;
+                border-radius:16px;padding:22px 26px;margin-bottom:18px;">
+        <div style="font-size:0.78em;font-weight:700;letter-spacing:1.2px;color:{ACCENT};text-transform:uppercase;">
+            ✨ Aggiornamento CantinaPro · Versione 2.5
+        </div>
+        <h2 style="margin:6px 0 6px;color:{TEXT_MAIN};">Ultime Novità Implementate</h2>
+        <div style="color:#CCCCCC;font-size:0.92em;">
+            Tutte le nuove funzionalità appena rilasciate su server VPS dedicato per gestire la tua cantina in modo ancora più veloce e professionale.
+        </div>
+    </div>
+    """, unsafe_allow_html=True)
+    st.markdown(_render_novita_html("repeat(auto-fit, minmax(280px, 1fr))"), unsafe_allow_html=True)
+
+
 def show_login():
-    _, col, _ = st.columns([1, 1.2, 1])
+    st.markdown(f"""
+    <div style="background:linear-gradient(135deg, {PRIMARY}44, #141414 65%);
+                border:1px solid {PRIMARY}55;border-radius:18px;padding:26px 30px;margin:8px 0 22px;
+                display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px;">
+        <div>
+            <div style="font-size:0.76em;font-weight:700;letter-spacing:1.2px;color:{ACCENT};text-transform:uppercase;">
+                🍷 Piattaforma Gestionale Cantine · v2.5 su VPS Dedicata
+            </div>
+            <div style="font-size:2em;font-weight:700;color:{TEXT_MAIN};margin-top:4px;">CantinaPro</div>
+            <div style="color:#D0CCC5;font-size:0.95em;margin-top:4px;max-width:640px;">
+                Gestisci bottiglie, mignon, sedi, movimenti, carta dei vini QR e team staff in un'unica piattaforma cloud privata.
+            </div>
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;">
+            <span style="background:#1E1E1E;border:1px solid {ACCENT}55;color:{ACCENT};padding:6px 12px;border-radius:999px;font-size:0.8em;font-weight:600;">🌟 Prova 14 giorni gratis</span>
+            <span style="background:#1E1E1E;border:1px solid #333;color:{TEXT_MAIN};padding:6px 12px;border-radius:999px;font-size:0.8em;">🥈 Base €2 · 🥇 Pro €5 · 💎 Enterprise €10/mese</span>
+        </div>
+    </div>
+    """, unsafe_allow_html=True)
+
+    col_news, col = st.columns([1.45, 1], gap="large")
+
+    with col_news:
+        st.markdown(f"""
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
+            <div style="font-size:1.15em;font-weight:700;color:{ACCENT};">✨ Ultime Novità Implementate</div>
+            <span style="font-size:0.78em;color:{TEXT_MUTED};">Aggiornato a Dicembre 2026</span>
+        </div>
+        """, unsafe_allow_html=True)
+        st.markdown(_render_novita_html("repeat(auto-fit, minmax(230px, 1fr))"), unsafe_allow_html=True)
+
     with col:
         st.markdown(f"""
-        <div style="text-align:center;padding:40px 0 20px;">
-            <div style="font-size:3em;margin-bottom:8px;">🍷</div>
-            <div style="font-size:1.8em;font-weight:700;color:{TEXT_MAIN};">CantinaPro</div>
-            <div style="color:{TEXT_MUTED};font-size:0.9em;margin-top:4px;">Gestionale Cantine · Prova 14 giorni gratis</div>
+        <div style="text-align:center;padding:4px 0 12px;">
+            <div style="font-size:1.25em;font-weight:700;color:{TEXT_MAIN};">Area Riservata</div>
+            <div style="color:{TEXT_MUTED};font-size:0.85em;margin-top:2px;">Accedi alla tua cantina o inizia la prova gratuita</div>
         </div>
         """, unsafe_allow_html=True)
 
@@ -1116,6 +1196,7 @@ def sidebar_superadmin():
 
         nav = [
             ("dashboard", "📊", "Dashboard"),
+            ("novita",    "✨", "Novità"),
             ("clienti",   "👥", "Clienti"),
             ("cantina_view","🍷","Accedi Cantina"),
             ("impostazioni","⚙️","Impostazioni"),
@@ -1156,6 +1237,7 @@ def sidebar_admin(tenant):
 
         nav = [
             ("dashboard",   "📊", "Dashboard"),
+            ("novita",      "✨", "Novità"),
             ("vini",        "🍷", "I Miei Vini"),
             ("mignon",      "🥃", "Mignon"),
             ("movimenti",   "📜", "Movimenti"),
@@ -2296,6 +2378,7 @@ if ruolo == "superadmin" and st.session_state.tenant_view:
     sidebar_admin(tenant)
     page = st.session_state.page
     if page == "dashboard":     page_admin_dashboard(tenant)
+    elif page == "novita":      page_novita()
     elif page == "vini":        grid_vini(tenant, "vini")
     elif page == "mignon":      grid_vini(tenant, "mignon")
     elif page == "movimenti":   analytics.render_page_movimenti(tenant, db, mostra_costi=True, accent=ACCENT)
@@ -2309,6 +2392,7 @@ elif ruolo == "superadmin":
     sidebar_superadmin()
     page = st.session_state.page
     if page == "dashboard":    page_superadmin_dashboard()
+    elif page == "novita":     page_novita()
     elif page == "clienti":    page_superadmin_clienti()
     elif page == "cantina_view":
         st.session_state.tenant_view = user
@@ -2323,6 +2407,7 @@ else:
     sidebar_admin(user)
     page = st.session_state.page
     if page == "dashboard":     page_admin_dashboard(user)
+    elif page == "novita":      page_novita()
     elif page == "vini":        grid_vini(user, "vini")
     elif page == "mignon":      grid_vini(user, "mignon")
     elif page == "movimenti":   analytics.render_page_movimenti(user, db, mostra_costi=_is_titolare(), accent=ACCENT)
