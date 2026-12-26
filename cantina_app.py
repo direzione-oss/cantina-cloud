@@ -619,40 +619,39 @@ def _render_novita_html(cols_css: str = "repeat(2, minmax(0, 1fr))") -> str:
     for icon, titolo, desc, tag in NOVITA_PROGRAMMA:
         tag_bg = f"{PRIMARY}44" if tag == "NUOVO" else (f"{ACCENT}26" if tag == "AGGIORNATO" else "#14532d44")
         tag_col = "#f8b4b4" if tag == "NUOVO" else (ACCENT if tag == "AGGIORNATO" else "#4ade80")
-        cards.append(f"""
-        <div style="background:{CARD_BG};border:1px solid #2A2A2A;border-left:3px solid {PRIMARY};
-                    border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:6px;">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-                <div style="font-weight:600;font-size:0.95em;color:{TEXT_MAIN};">{icon} {titolo}</div>
-                <span style="font-size:0.68em;font-weight:700;letter-spacing:0.5px;padding:2px 8px;
-                             border-radius:999px;background:{tag_bg};color:{tag_col};white-space:nowrap;">{tag}</span>
-            </div>
-            <div style="font-size:0.83em;color:#BDB8B0;line-height:1.45;">{desc}</div>
-        </div>
-        """)
-    return f"""
-    <div style="display:grid;grid-template-columns:{cols_css};gap:12px;margin-top:12px;">
-        {''.join(cards)}
-    </div>
-    """
+        cards.append(
+            f'<div style="background:{CARD_BG};border:1px solid #2A2A2A;border-left:3px solid {PRIMARY};'
+            f'border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:6px;">'
+            f'<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">'
+            f'<div style="font-weight:600;font-size:0.95em;color:{TEXT_MAIN};">{icon} {titolo}</div>'
+            f'<span style="font-size:0.68em;font-weight:700;letter-spacing:0.5px;padding:2px 8px;'
+            f'border-radius:999px;background:{tag_bg};color:{tag_col};white-space:nowrap;">{tag}</span>'
+            f'</div>'
+            f'<div style="font-size:0.83em;color:#BDB8B0;line-height:1.45;">{desc}</div>'
+            f'</div>'
+        )
+    return (
+        f'<div style="display:grid;grid-template-columns:{cols_css};gap:12px;margin-top:12px;">'
+        + "".join(cards)
+        + "</div>"
+    )
 
 
 def page_novita():
     u_cur = st.session_state.get("user") or {}
     nome_u = _html.escape(str(u_cur.get("utente_nome") or u_cur.get("nome") or ""))
     saluto = f"Bentornato, {nome_u}" if nome_u else "Bentornato in CantinaPro"
-    st.markdown(f"""
-    <div style="background:linear-gradient(135deg, {PRIMARY}33, #1A1A1A);border:1px solid {PRIMARY}55;
-                border-radius:16px;padding:22px 26px;margin-bottom:18px;">
-        <div style="font-size:0.78em;font-weight:700;letter-spacing:1.2px;color:{ACCENT};text-transform:uppercase;">
-            ✨ Aggiornamento CantinaPro · Versione 2.5
-        </div>
-        <h2 style="margin:6px 0 6px;color:{TEXT_MAIN};">{saluto} — Ultime Novità Implementate</h2>
-        <div style="color:#CCCCCC;font-size:0.92em;">
-            Ecco tutte le nuove funzionalità appena rilasciate sul tuo gestionale CantinaPro su server VPS dedicato.
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
+    hero_html = (
+        f'<div style="background:linear-gradient(135deg, {PRIMARY}33, #1A1A1A);border:1px solid {PRIMARY}55;'
+        f'border-radius:16px;padding:22px 26px;margin-bottom:18px;">'
+        f'<div style="font-size:0.78em;font-weight:700;letter-spacing:1.2px;color:{ACCENT};text-transform:uppercase;">'
+        f'✨ Aggiornamento CantinaPro · Versione 2.5</div>'
+        f'<h2 style="margin:6px 0 6px;color:{TEXT_MAIN};">{saluto} — Ultime Novità Implementate</h2>'
+        f'<div style="color:#CCCCCC;font-size:0.92em;">'
+        f'Ecco tutte le nuove funzionalità appena rilasciate sul tuo gestionale CantinaPro su server VPS dedicato.'
+        f'</div></div>'
+    )
+    st.markdown(hero_html, unsafe_allow_html=True)
     st.markdown(_render_novita_html("repeat(auto-fit, minmax(280px, 1fr))"), unsafe_allow_html=True)
 
     st.markdown("<div style='height:18px;'></div>", unsafe_allow_html=True)
