@@ -1511,11 +1511,16 @@ def form_vino(tenant_id, tipo="vini", vino_esistente=None):
             )
             return False
 
-    # AI Scan Etichetta (solo nuovi vini e se incluso nel piano)
+    # AI Scan Etichetta (nuovi vini) oppure AI Completa Dati Mancanti (modifica vino)
     ai_state_key = f"ai_prefill_{tipo}_{v.get('id', 'new')}"
+    ai_edit_key = f"ai_edit_fill_{tipo}_{v.get('id', 'new')}"
+    ai_ver_key = f"ai_edit_ver_{tipo}_{v.get('id', 'new')}"
+    can_ai_form = bool(plan_limits.get("ai_scan", False) or st.session_state.get("ruolo") == "superadmin")
+    ai_filled_fields = set()
+
     if not is_edit and tipo == "vini":
         with st.container():
-            if plan_limits.get("ai_scan", False):
+            if can_ai_form:
                 st.markdown(f"<div style='font-size:0.88em;font-weight:600;color:{ACCENT};margin-bottom:4px;'>✨ Compilazione Rapida AI da Etichetta</div>", unsafe_allow_html=True)
                 ai_c1, ai_c2 = st.columns([2, 1])
                 ai_file = ai_c1.file_uploader("Carica o scatta foto etichetta per estrarre i dati con AI", type=["jpg", "jpeg", "png"], key=f"ai_up_{tipo}")
@@ -1531,10 +1536,102 @@ def form_vino(tenant_id, tipo="vini", vino_esistente=None):
             else:
                 st.caption("✨ *AI Scan Etichetta disponibile dal piano **Pro** (sezione Abbonamento).*")
 
+    if is_edit:
+        with st.container():
+            if can_ai_form:
+                ec1, ec2 = st.columns([2, 1])
+                if ec1.button("✨ Cerca info con IA e compila dati mancanti", key=f"ai_enrich_btn_{tipo}_{v.get('id')}", use_container_width=True, type="secondary"):
+                    img_b = None
+                    f_url = str(v.get("foto_url") or "")
+                    if f_url.startswith("app/static/"):
+                        rel_p = f_url.replace("app/static/", "", 1)
+                        local_p = os.path.join(os.environ.get("DATA_DIR", "/app/storage"), "images", rel_p)
+                        if os.path.exists(local_p):
+                            try:
+                                with open(local_p, "rb") as _fp:
+                                    img_b = _fp.read()
+                            except Exception:
+                                img_b = None
+                    with st.spinner("✨ Ricerca informazioni sul vino in corso..."):
+                        dati_ai, err_ai = ai_scanner.completa_dati_vino(v, image_bytes=img_b)
+                    if dati_ai:
+                        # Compila SOLO i campi mancanti o generici senza toccare i dati già inseriti
+                        proposti = {}
+                        def _is_missing_str(val):
+                            return not str(val or "").strip()
+
+                        for fk in ("azienda", "annata", "vitigno", "gradi", "provenienza", "temperatura_servizio", "abbinamenti", "note"):
+                            if _is_missing_str(v.get(fk)) and dati_ai.get(fk):
+                                proposti[fk] = dati_ai[fk]
+                        if _is_missing_str(v.get("formato")) and dati_ai.get("formato"):
+                            proposti["formato"] = dati_ai["formato"]
+                        if (not v.get("tipo_cat") or v.get("tipo_cat") in ("⚠️ DA CATALOGARE", "Altro")) and dati_ai.get("tipo_cat"):
+                            proposti["tipo_cat"] = dati_ai["tipo_cat"]
+                        if _is_missing_str(v.get("tipo_vino")) and dati_ai.get("tipo_vino") in TIPI_VINO:
+                            proposti["tipo_vino"] = dati_ai["tipo_vino"]
+                        if (not v.get("zucchero") or v.get("zucchero") == "N.S.") and dati_ai.get("zucchero") in SCALA_ZUCCHERI and dati_ai.get("zucchero") != "N.S.":
+                            proposti["zucchero"] = dati_ai["zucchero"]
+                        if not int(v.get("beva_da") or 0) and dati_ai.get("beva_da"):
+                            proposti["beva_da"] = dati_ai["beva_da"]
+                        if not int(v.get("beva_a") or 0) and dati_ai.get("beva_a"):
+                            proposti["beva_a"] = dati_ai["beva_a"]
+
+                        if proposti:
+                            st.session_state[ai_edit_key] = proposti
+                            st.session_state[ai_ver_key] = st.session_state.get(ai_ver_key, 0) + 1
+                            st.rerun()
+                        else:
+                            st.info("ℹ️ Tutti i campi principali di questa bottiglia risultano già compilati.")
+                    else:
+                        st.warning(err_ai)
+
+                if st.session_state.get(ai_edit_key):
+                    if ec2.button("↩ Annulla proposte IA", key=f"ai_enrich_clear_{tipo}_{v.get('id')}", use_container_width=True):
+                        st.session_state.pop(ai_edit_key, None)
+                        st.session_state[ai_ver_key] = st.session_state.get(ai_ver_key, 0) + 1
+                        st.rerun()
+            else:
+                st.caption("✨ *Arricchimento automatico IA disponibile dal piano **Pro** (sezione Abbonamento).*")
+
     if not is_edit and st.session_state.get(ai_state_key):
         for k_ai, val_ai in st.session_state[ai_state_key].items():
             if val_ai not in (None, ""):
                 v[k_ai] = val_ai
+
+    if is_edit and st.session_state.get(ai_edit_key):
+        proposti_ai = st.session_state[ai_edit_key]
+        ai_filled_fields = set(proposti_ai.keys())
+        for k_ai, val_ai in proposti_ai.items():
+            if val_ai not in (None, ""):
+                v[k_ai] = val_ai
+
+        # Box riepilogo visivamente distinto per verificare i dati proposti dall'IA prima di salvare
+        _nomi_campi = {
+            "azienda": "Cantina", "annata": "Annata", "vitigno": "Vitigno", "gradi": "Gradi %",
+            "formato": "Formato", "tipo_cat": "Categoria", "tipo_vino": "Tipo vino",
+            "zucchero": "Zuccheri", "provenienza": "Provenienza",
+            "temperatura_servizio": "Temp. servizio", "abbinamenti": "Abbinamenti",
+            "beva_da": "Beva DA", "beva_a": "Beva A", "note": "Note",
+        }
+        righe_html = "".join(
+            f"<div style='margin:3px 0;font-size:0.86em;'>"
+            f"<span style='display:inline-block;background:#3B2A5A;color:#E9D8FD;border-radius:4px;padding:1px 6px;font-size:0.78em;font-weight:700;margin-right:6px;'>✨ IA</span>"
+            f"<b style='color:#E9D8FD;'>{_nomi_campi.get(k, k)}:</b> "
+            f"<span style='color:#F6E05E;font-style:italic;'>{_html.escape(str(val))}</span>"
+            f"</div>"
+            for k, val in proposti_ai.items()
+        )
+        st.markdown(
+            f"<div style='background:linear-gradient(135deg,#1F182E 0%,#1E1B24 100%);"
+            f"border:1.5px dashed #B794F4;border-radius:10px;padding:12px 14px;margin:8px 0 12px;'>"
+            f"<div style='font-size:0.9em;font-weight:700;color:#D6BCFA;margin-bottom:6px;'>"
+            f"✨ Proposte IA ({len(proposti_ai)} campi mancanti compilati) — verifica, modifica se necessario e clicca SALVA"
+            f"</div>{righe_html}</div>",
+            unsafe_allow_html=True,
+        )
+
+    def _lbl(base_label: str, field_key: str) -> str:
+        return f"{base_label}  ✨ [IA]" if field_key in ai_filled_fields else base_label
 
     # Dati esistenti per categorie e luoghi (tabella reale sedi)
     tutti_vini = db.get_vini(tenant_id) if tipo == "vini" else db.get_mignon(tenant_id)
@@ -1543,14 +1640,15 @@ def form_vino(tenant_id, tipo="vini", vino_esistente=None):
     luoghi_full  = sorted(set(["Casa Principale","Casa al Mare","Casa in Montagna","Ufficio"] + sedi_db))
     cats_full    = list(dict.fromkeys(CATEGORIE_BASE + [c for c in cats_in_db if c not in CATEGORIE_BASE]))
 
-    with st.form(f"form_vino_{v.get('id','new')}_{tipo}"):
+    form_ver = st.session_state.get(ai_ver_key, 0) if is_edit else 0
+    with st.form(f"form_vino_{v.get('id','new')}_{tipo}_{form_ver}"):
         co1,co2 = st.columns(2)
         with co1:
             nome   = st.text_input("🍷 Nome *", v.get("nome",""))
-            azienda= st.text_input("🏭 Cantina / Produttore", v.get("azienda",""))
-            annata = st.text_input("📅 Annata", v.get("annata",""))
-            vitigno= st.text_input("🍇 Vitigno", v.get("vitigno",""))
-            gradi  = st.text_input("% Gradi alcolici", v.get("gradi",""))
+            azienda= st.text_input(_lbl("🏭 Cantina / Produttore", "azienda"), v.get("azienda",""))
+            annata = st.text_input(_lbl("📅 Annata", "annata"), v.get("annata",""))
+            vitigno= st.text_input(_lbl("🍇 Vitigno", "vitigno"), v.get("vitigno",""))
+            gradi  = st.text_input(_lbl("% Gradi alcolici", "gradi"), v.get("gradi",""))
         with co2:
             if _is_titolare():
                 prezzo = st.number_input("💶 Prezzo Acquisto (€)", value=to_float(v.get("prezzo",0)), step=0.5)
@@ -1559,36 +1657,36 @@ def form_vino(tenant_id, tipo="vini", vino_esistente=None):
             prezzo_vendita = st.number_input("🏷️ Prezzo Carta / Vendita (€)", value=to_float(v.get("prezzo_vendita",0)), step=0.5, help="Mostrato nella Carta Vini QR e nel Portale Vendita")
             qta    = st.number_input("📦 Quantità", value=to_int(v.get("qta",1)), min_value=0)
             soglia_minima = st.number_input("⚠️ Soglia minima (alert riordino)", value=to_int(v.get("soglia_minima",0)), min_value=0)
-            fmt_in = st.text_input("🍾 Formato (es: 0.75)", str(v.get("formato","0.75")).split("(")[0].replace("L","").strip() or "0.75")
-            prov   = st.text_input("🎁 Fonte / Provenienza", v.get("provenienza",""))
+            fmt_in = st.text_input(_lbl("🍾 Formato (es: 0.75)", "formato"), str(v.get("formato","0.75")).split("(")[0].replace("L","").strip() or "0.75")
+            prov   = st.text_input(_lbl("🎁 Fonte / Provenienza", "provenienza"), v.get("provenienza",""))
 
         if tipo == "vini":
             co3,co4 = st.columns(2)
             with co3:
-                sel_cat  = st.selectbox("Categoria", cats_full,
+                sel_cat  = st.selectbox(_lbl("Categoria", "tipo_cat"), cats_full,
                                         index=cats_full.index(v.get("tipo_cat","⚠️ DA CATALOGARE")) if v.get("tipo_cat") in cats_full else 0)
                 new_cat  = st.text_input("…o nuova categoria", "")
-                tipo_vino= st.selectbox("Tipo vino", TIPI_VINO,
+                tipo_vino= st.selectbox(_lbl("Tipo vino", "tipo_vino"), TIPI_VINO,
                                         index=TIPI_VINO.index(v.get("tipo_vino","Fermo")) if v.get("tipo_vino") in TIPI_VINO else 0)
-                zucchero = st.selectbox("Zuccheri", SCALA_ZUCCHERI,
+                zucchero = st.selectbox(_lbl("Zuccheri", "zucchero"), SCALA_ZUCCHERI,
                                         index=SCALA_ZUCCHERI.index(v.get("zucchero","N.S.")) if v.get("zucchero") in SCALA_ZUCCHERI else 0)
             with co4:
                 sel_luogo   = st.selectbox("📍 Sede / Stanza", luoghi_full,
                                            index=luoghi_full.index(v.get("luogo","Casa Principale")) if v.get("luogo") in luoghi_full else 0)
                 new_luogo   = st.text_input("…o nuova sede", "")
                 collocazione= st.text_input("📦 Posizione (es. Scaffale B)", v.get("collocazione",""))
-                temp_serv   = st.text_input("🌡️ Temp. servizio (es. 16-18 °C)", v.get("temperatura_servizio",""))
+                temp_serv   = st.text_input(_lbl("🌡️ Temp. servizio (es. 16-18 °C)", "temperatura_servizio"), v.get("temperatura_servizio",""))
 
             co5, co6, co7 = st.columns([1, 1, 2])
-            beva_da = co5.number_input("⏳ Beva ottimale DA (anno)", min_value=0, max_value=2100, value=int(v.get("beva_da") or 0), step=1, help="0 = non impostato")
-            beva_a  = co6.number_input("⏳ Beva ottimale A (anno)", min_value=0, max_value=2100, value=int(v.get("beva_a") or 0), step=1, help="0 = non impostato")
-            abbinamenti = co7.text_input("🍽️ Abbinamenti consigliati", v.get("abbinamenti",""), placeholder="Es. Carni rosse, formaggi stagionati")
+            beva_da = co5.number_input(_lbl("⏳ Beva ottimale DA (anno)", "beva_da"), min_value=0, max_value=2100, value=int(v.get("beva_da") or 0), step=1, help="0 = non impostato")
+            beva_a  = co6.number_input(_lbl("⏳ Beva ottimale A (anno)", "beva_a"), min_value=0, max_value=2100, value=int(v.get("beva_a") or 0), step=1, help="0 = non impostato")
+            abbinamenti = co7.text_input(_lbl("🍽️ Abbinamenti consigliati", "abbinamenti"), v.get("abbinamenti",""), placeholder="Es. Carni rosse, formaggi stagionati")
         else:
             sel_cat="Mignon"; new_cat=""; tipo_vino="Fermo"; zucchero="N.S."
             sel_luogo="Casa Principale"; new_luogo=""; collocazione=""
             temp_serv=""; beva_da=0; beva_a=0; abbinamenti=""
 
-        note = st.text_area("📝 Note", v.get("note",""), height=80)
+        note = st.text_area(_lbl("📝 Note", "note"), v.get("note",""), height=80)
         foto = st.file_uploader("📸 Foto etichetta", type=["jpg","jpeg","png"])
         if v.get("foto_url"):
             st.image(v["foto_url"], width=120, caption="Foto attuale")
@@ -1635,6 +1733,8 @@ def form_vino(tenant_id, tipo="vini", vino_esistente=None):
                         "carico" if delta > 0 else "scarico", delta, int(qta),
                         prezzo, "Modifica scheda", _current_actor_email()
                     )
+                st.session_state.pop(ai_edit_key, None)
+                st.session_state.pop(ai_ver_key, None)
             else:
                 res = db.insert_vino(tenant_id, payload) if tipo=="vini" else db.insert_mignon(tenant_id, payload)
                 if int(qta) > 0:
