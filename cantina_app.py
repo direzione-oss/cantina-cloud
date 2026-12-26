@@ -618,13 +618,13 @@ def _banner_trial(user: dict):
 
 
 NOVITA_PROGRAMMA = [
-    ("🤖", "Scansione AI Etichette", "Fotografa la bottiglia e compila in automatico nome, azienda, annata, vitigno, gradi e note di degustazione.", "NUOVO"),
-    ("📜", "Storico Movimenti & Audit", "Traccia ogni carico, scarico, degustazione e variazione di giacenza con data, sede e operatore.", "NUOVO"),
-    ("🌐", "Portale Vendita & Carta QR 2.0", "Carta dei vini pubblica consultabile da smartphone con filtri, prezzi e QR code dedicato per ogni sede.", "AGGIORNATO"),
-    ("📊", "Alert Sotto-Scorta & Maturazione", "Avvisi automatici in dashboard per bottiglie in esaurimento e finestre di bevibilità ottimali.", "NUOVO"),
-    ("📥", "Import / Export Excel & PDF", "Esporta listini professionali in PDF o Excel e importa massivamente la tua cantina da fogli di calcolo.", "NUOVO"),
-    ("👥", "Gestione Team & Staff", "Invita Sommelier e collaboratori con permessi dedicati, mantenendo riservati i valori economici.", "NUOVO"),
-    ("💳", "Nuovi Piani & Abbonamenti", "14 giorni gratis, poi Base €2/mese, Pro €5/mese, Enterprise €10/mese con attivazione rapida.", "AGGIORNATO"),
+    ("📸", "Scatta & Carica a Raffica (AI)", "Carica 10–30 foto di bottiglie dal cellulare in un colpo solo: auto-rotazione EXIF e lettura parallela di tutte le etichette.", "NUOVO"),
+    ("💬", "Sommelier IA della tua Cantina", "Chat interattiva che analizza i tuoi vini reali, segnala quelli in scadenza, suggerisce abbinamenti e genera liste PDF/WhatsApp.", "NUOVO"),
+    ("🏛️", "Storia Online & Prezzo di Mercato IA", "In modifica bottiglia l'IA recupera online la storia della cantina, il prezzo indicativo di mercato e compila solo i campi mancanti.", "NUOVO"),
+    ("⚡", "Arricchimento IA in Blocco", "Filtra i vini senza note storiche o dati mancanti e completali con l'IA fino a 10 bottiglie alla volta in un clic.", "NUOVO"),
+    ("🌐", "Carta QR Ospiti 2.5", "Gli ospiti ora vedono anche storia del vino e della cantina, note di degustazione, provenienza, dosaggio, temperature e abbinamenti.", "AGGIORNATO"),
+    ("🔄", "Rotazione Foto & Barra Fissa", "Ruota qualsiasi foto 90° SX/DX in 1 tap, barra superiore fissa in I Miei Vini e nuovi filtri per dati mancanti.", "AGGIORNATO"),
+    ("📥", "Import / Export Excel & PDF", "Esporta listini professionali in PDF o Excel, liste spesa/da stappare e importa massivamente la tua cantina.", "AGGIORNATO"),
     ("🔒", "Infrastruttura 100% VPS Privata", "Database e archivio fotografico ospitati interamente su server dedicato, veloce e indipendente.", "SICUREZZA"),
 ]
 
@@ -660,7 +660,7 @@ def page_novita():
         f'<div style="background:linear-gradient(135deg, {PRIMARY}33, #1A1A1A);border:1px solid {PRIMARY}55;'
         f'border-radius:16px;padding:22px 26px;margin-bottom:18px;">'
         f'<div style="font-size:0.78em;font-weight:700;letter-spacing:1.2px;color:{ACCENT};text-transform:uppercase;">'
-        f'✨ Aggiornamento CantinaPro · Versione 2.5</div>'
+        f'✨ Aggiornamento CantinaPro · Versione 2.6</div>'
         f'<h2 style="margin:6px 0 6px;color:{TEXT_MAIN};">{saluto} — Ultime Novità Implementate</h2>'
         f'<div style="color:#CCCCCC;font-size:0.92em;">'
         f'Ecco tutte le nuove funzionalità appena rilasciate sul tuo gestionale CantinaPro su server VPS dedicato.'
@@ -2235,6 +2235,83 @@ def grid_vini(tenant, tipo="vini"):
         else:
             st.markdown(f"<div style='font-size:0.86em;color:{TEXT_MUTED};'><b>{n_tot} bottiglie trovate</b></div>", unsafe_allow_html=True)
 
+    # Arricchimento IA in blocco sui vini filtrati (fino a 10 alla volta)
+    _lim_grid = stripe_billing.get_plan_limits(tenant.get("piano", "base"))
+    _can_ai_grid = bool(_lim_grid.get("ai_scan", False) or st.session_state.get("ruolo") == "superadmin")
+    if _can_ai_grid and ai_scanner.ai_disponibile() and vini_f:
+        with st.expander("✨ Completa dati mancanti in blocco con IA (sui vini filtrati)", expanded=False):
+            st.caption("Elabora in parallelo i primi vini dell'elenco filtrato qui sotto (es. dopo aver filtrato *Non analizzati con IA* o *Senza note storiche*): compila **solo i campi mancanti** senza mai sovrascrivere i tuoi dati.")
+            ba1, ba2 = st.columns([1, 2])
+            n_batch_ai = ba1.selectbox("Quanti vini elaborare", [5, 10], index=0, key=f"bulk_ai_n_{tipo}")
+            candidati = vini_f[:n_batch_ai]
+            if ba2.button(f"✨ Completa ora i primi {len(candidati)} vini filtrati", type="primary", use_container_width=True, key=f"bulk_ai_run_{tipo}"):
+                from concurrent.futures import ThreadPoolExecutor, as_completed
+
+                def _enrich_one(v_item: dict):
+                    img_b = None
+                    lp = db.resolve_image_path(str(v_item.get("foto_url") or ""))
+                    if lp and os.path.exists(lp):
+                        try:
+                            with open(lp, "rb") as _fp:
+                                img_b = _fp.read()
+                        except Exception:
+                            img_b = None
+                    dati_ai, err_ai = ai_scanner.completa_dati_vino(v_item, image_bytes=img_b)
+                    return v_item, dati_ai, err_ai
+
+                prog_b = st.progress(0, text="✨ Avvio arricchimento IA in blocco...")
+                aggiornati_log = []
+                errori_log = []
+                done_b = 0
+                with ThreadPoolExecutor(max_workers=min(3, len(candidati))) as pool:
+                    futs = [pool.submit(_enrich_one, vc) for vc in candidati]
+                    for fut in as_completed(futs):
+                        v_item, dati_ai, err_ai = fut.result()
+                        done_b += 1
+                        prog_b.progress(done_b / len(candidati), text=f"✨ Elaborati {done_b} di {len(candidati)} vini...")
+                        if not dati_ai:
+                            errori_log.append(f"{v_item.get('nome','?')}: {err_ai}")
+                            continue
+                        upd = {}
+                        for fk in ("azienda", "annata", "vitigno", "gradi", "provenienza", "temperatura_servizio", "abbinamenti", "note", "storia"):
+                            if not str(v_item.get(fk) or "").strip() and dati_ai.get(fk):
+                                upd[fk] = dati_ai[fk]
+                        if not str(v_item.get("formato") or "").strip() and dati_ai.get("formato"):
+                            upd["formato"] = calcola_formato(str(dati_ai["formato"]))
+                        if (not v_item.get("tipo_cat") or v_item.get("tipo_cat") in ("⚠️ DA CATALOGARE", "Altro")) and dati_ai.get("tipo_cat"):
+                            upd["tipo_cat"] = dati_ai["tipo_cat"]
+                        if tipo == "vini":
+                            if not str(v_item.get("tipo_vino") or "").strip() and dati_ai.get("tipo_vino") in TIPI_VINO:
+                                upd["tipo_vino"] = dati_ai["tipo_vino"]
+                            if (not v_item.get("zucchero") or v_item.get("zucchero") == "N.S.") and dati_ai.get("zucchero") in SCALA_ZUCCHERI and dati_ai.get("zucchero") != "N.S.":
+                                upd["zucchero"] = dati_ai["zucchero"]
+                            if not int(v_item.get("beva_da") or 0) and dati_ai.get("beva_da"):
+                                upd["beva_da"] = dati_ai["beva_da"]
+                            if not int(v_item.get("beva_a") or 0) and dati_ai.get("beva_a"):
+                                upd["beva_a"] = dati_ai["beva_a"]
+                        p_ind = to_float(dati_ai.get("prezzo_indicativo") or 0)
+                        if _is_titolare() and to_float(v_item.get("prezzo", 0)) <= 0 and p_ind > 0:
+                            upd["prezzo"] = p_ind
+                        if upd:
+                            if tipo == "vini":
+                                db.update_vino(v_item["id"], tid, upd)
+                            else:
+                                db.update_mignon(v_item["id"], tid, upd)
+                            aggiornati_log.append(f"{v_item.get('nome','')} ({len(upd)} campi)")
+                prog_b.empty()
+                _clear_data_caches()
+                st.session_state["bulk_ai_summary"] = (aggiornati_log, errori_log)
+                st.rerun()
+
+    if st.session_state.get("bulk_ai_summary"):
+        agg_l, err_l = st.session_state.pop("bulk_ai_summary")
+        if agg_l:
+            st.success(f"✅ Arricchimento IA completato: aggiornati **{len(agg_l)}** vini — " + ", ".join(agg_l[:6]) + ("..." if len(agg_l) > 6 else ""))
+        else:
+            st.info("ℹ️ Nessun campo mancante da aggiornare nei vini elaborati.")
+        if err_l:
+            st.warning(f"⚠️ {len(err_l)} vini non analizzati: " + "; ".join(err_l[:2]))
+
     # Modifica in pagina
     if st.session_state.id_modifica:
         vino_m = next((v for v in data if v["id"] == st.session_state.id_modifica), None)
@@ -2990,6 +3067,107 @@ def page_sommelier_ai(tenant):
     if not attivi:
         st.info("La tua cantina non ha ancora bottiglie disponibili (qta > 0). Aggiungi qualche vino per iniziare la chat con il Sommelier IA!")
         return
+
+    # ── LISTE PRONTE: DA STAPPARE PRESTO & LISTA SPESA (PDF + WHATSAPP) ──────
+    da_stappare = sorted(
+        [v for v in attivi if v.get("beva_a") and 1900 <= to_int(v.get("beva_a")) <= anno_oggi + 1],
+        key=lambda x: to_int(x.get("beva_a") or 9999),
+    )
+    da_riordinare = [
+        v for v in attivi
+        if (to_int(v.get("soglia_minima", 0)) > 0 and to_int(v.get("qta", 0)) <= to_int(v.get("soglia_minima", 0)))
+        or to_int(v.get("qta", 0)) == 1
+    ]
+
+    def _genera_pdf_lista_rapida(titolo_doc: str, items: list[dict], tipo_lista: str) -> bytes:
+        pdf = FPDF()
+        pdf.set_auto_page_break(auto=True, margin=14)
+        pdf.add_page()
+        pdf.set_font("Helvetica", "B", 15)
+        pdf.set_text_color(123, 30, 60)
+        pdf.cell(0, 9, pp(f"{titolo_doc} - {tenant.get('nome', 'Cantina')}"), new_x="LMARGIN", new_y="NEXT", align="C")
+        pdf.set_font("Helvetica", "", 9)
+        pdf.set_text_color(110, 110, 110)
+        pdf.cell(0, 6, pp(f"Generato il {datetime.date.today().strftime('%d/%m/%Y')}  |  {len(items)} bottiglie"), new_x="LMARGIN", new_y="NEXT", align="C")
+        pdf.ln(4)
+        pdf.set_text_color(30, 30, 30)
+        for idx_i, v_i in enumerate(items, 1):
+            nome_i = pp(v_i.get("nome", ""))
+            az_i = pp(v_i.get("azienda", ""))
+            ann_i = pp(v_i.get("annata", ""))
+            sede_i = pp(v_i.get("luogo", ""))
+            q_i = to_int(v_i.get("qta", 0))
+            extra = (
+                f"Beva fino al {v_i.get('beva_a')} | Qta: {q_i} | Sede: {sede_i}"
+                if tipo_lista == "stappare"
+                else f"Rimaste: {q_i} bott. | Sede: {sede_i}" + (f" | € {to_float(v_i.get('prezzo',0)):,.2f}" if (_is_titolare() and to_float(v_i.get("prezzo",0)) > 0) else "")
+            )
+            pdf.set_font("Helvetica", "B", 10)
+            pdf.cell(0, 6, pp(f"{idx_i}. {nome_i} ({az_i} {ann_i})"), new_x="LMARGIN", new_y="NEXT")
+            pdf.set_font("Helvetica", "", 8.5)
+            pdf.set_text_color(90, 90, 90)
+            pdf.cell(0, 5, pp(f"    {extra}"), new_x="LMARGIN", new_y="NEXT")
+            pdf.set_text_color(30, 30, 30)
+            pdf.ln(1)
+        return bytes(pdf.output())
+
+    def _wa_url_lista(titolo_wa: str, items: list[dict], tipo_lista: str) -> str:
+        righe = [f"*{titolo_wa} — {tenant.get('nome', 'Cantina')}* ({datetime.date.today().strftime('%d/%m/%Y')})", ""]
+        for v_i in items[:25]:
+            det = f"beva ≤ {v_i.get('beva_a')}" if tipo_lista == "stappare" else f"rimaste: {to_int(v_i.get('qta',0))}"
+            righe.append(f"• {v_i.get('nome','')} ({v_i.get('azienda','')} {v_i.get('annata','')}) — {det}")
+        if len(items) > 25:
+            righe.append(f"...e altre {len(items) - 25} etichette")
+        return "https://wa.me/?text=" + urllib.parse.quote("\n".join(righe))
+
+    with st.expander(f"📋 Liste Pronte da Esportare (⏳ Da stappare: {len(da_stappare)} · 🛒 Spesa/Ultime bottiglie: {len(da_riordinare)})", expanded=False):
+        lt1, lt2 = st.columns(2)
+        with lt1:
+            st.markdown(f"**⏳ Da stappare presto ({len(da_stappare)})**")
+            if da_stappare:
+                for v_s in da_stappare[:6]:
+                    st.caption(f"• **{v_s.get('nome','')}** ({v_s.get('annata','')}) — entro {v_s.get('beva_a')} · {to_int(v_s.get('qta',0))} bott.")
+                if len(da_stappare) > 6:
+                    st.caption(f"...e altre {len(da_stappare) - 6} etichette")
+                st.download_button(
+                    "📄 Scarica PDF Da Stappare",
+                    data=_genera_pdf_lista_rapida("Vini da Stappare Presto", da_stappare, "stappare"),
+                    file_name=f"da_stappare_{datetime.date.today().isoformat()}.pdf",
+                    mime="application/pdf",
+                    use_container_width=True,
+                    key="dl_pdf_stappare",
+                )
+                st.markdown(
+                    f'<a href="{_wa_url_lista("⏳ Vini da Stappare Presto", da_stappare, "stappare")}" target="_blank" '
+                    f'style="display:block;text-align:center;background:#25D36622;color:#25D366;border:1px solid #25D36655;'
+                    f'padding:6px 10px;border-radius:8px;text-decoration:none;font-size:0.84em;font-weight:600;margin-top:4px;">📲 Invia lista su WhatsApp</a>',
+                    unsafe_allow_html=True,
+                )
+            else:
+                st.caption("Nessun vino con finestra di beva in scadenza.")
+        with lt2:
+            st.markdown(f"**🛒 Lista Spesa / Ultime bottiglie ({len(da_riordinare)})**")
+            if da_riordinare:
+                for v_r in da_riordinare[:6]:
+                    st.caption(f"• **{v_r.get('nome','')}** ({v_r.get('azienda','')}) — rimaste: {to_int(v_r.get('qta',0))} bott.")
+                if len(da_riordinare) > 6:
+                    st.caption(f"...e altre {len(da_riordinare) - 6} etichette")
+                st.download_button(
+                    "📄 Scarica PDF Lista Spesa",
+                    data=_genera_pdf_lista_rapida("Lista Spesa Enoteca", da_riordinare, "spesa"),
+                    file_name=f"lista_spesa_{datetime.date.today().isoformat()}.pdf",
+                    mime="application/pdf",
+                    use_container_width=True,
+                    key="dl_pdf_spesa",
+                )
+                st.markdown(
+                    f'<a href="{_wa_url_lista("🛒 Lista Spesa Enoteca", da_riordinare, "spesa")}" target="_blank" '
+                    f'style="display:block;text-align:center;background:#25D36622;color:#25D366;border:1px solid #25D36655;'
+                    f'padding:6px 10px;border-radius:8px;text-decoration:none;font-size:0.84em;font-weight:600;margin-top:4px;">📲 Invia lista su WhatsApp</a>',
+                    unsafe_allow_html=True,
+                )
+            else:
+                st.caption("Nessuna bottiglia sotto scorta o ultima rimasta.")
 
     chat_key = f"sommelier_chat_{tid}"
     if chat_key not in st.session_state:
