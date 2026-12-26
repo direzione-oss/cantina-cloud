@@ -69,10 +69,12 @@ header[data-testid="stHeader"] * {{
 }}
 
 /* ── TESTO GLOBALE — solo tag semantici, NO div generico ── */
-p, h1, h2, h3, h4, h5, h6, li, span, label,
-.stMarkdown p, .stMarkdown span,
+p, h1, h2, h3, h4, h5, h6, li, span, label, b, strong,
+.stMarkdown p, .stMarkdown span, .stMarkdown b, .stMarkdown strong,
 [data-testid="stMarkdownContainer"] p,
-[data-testid="stMarkdownContainer"] span {{ color: {TEXT_MAIN} !important; }}
+[data-testid="stMarkdownContainer"] span,
+[data-testid="stMarkdownContainer"] b,
+[data-testid="stMarkdownContainer"] strong {{ color: {TEXT_MAIN} !important; }}
 
 /* ── DIALOG / MODAL: sfondo scuro — selettori multipli per Streamlit ── */
 div[role="dialog"],
@@ -239,11 +241,30 @@ button[kind="primary"]:hover {{
 }}
 
 /* ── EXPANDER ── */
-details summary {{ color: {TEXT_MAIN} !important; font-weight: 500 !important; }}
-[data-testid="stExpander"] {{
-    border-color: #2A2A2A !important; background: {CARD_BG} !important; border-radius: 10px !important;
+details summary,
+[data-testid="stExpander"] summary,
+[data-testid="stExpander"] details summary {{
+    background-color: #201A1C !important;
+    color: {TEXT_MAIN} !important;
+    font-weight: 600 !important;
+    border-radius: 10px !important;
 }}
-[data-testid="stExpander"] summary p {{ color: {TEXT_MAIN} !important; }}
+[data-testid="stExpander"] summary:hover {{
+    background-color: #2B2024 !important;
+}}
+[data-testid="stExpander"] {{
+    border: 1px solid #2F2A2C !important;
+    background: {CARD_BG} !important;
+    border-radius: 10px !important;
+    overflow: hidden !important;
+}}
+[data-testid="stExpander"] summary p,
+[data-testid="stExpander"] summary span,
+[data-testid="stExpander"] summary svg {{ color: {TEXT_MAIN} !important; fill: {TEXT_MAIN} !important; }}
+[data-testid="stExpanderDetails"] {{
+    background-color: {CARD_BG} !important;
+    color: {TEXT_MAIN} !important;
+}}
 
 /* ── CAPTION ── */
 [data-testid="stCaptionContainer"] p, .stCaption p {{ color: #888 !important; font-size: 0.8em !important; }}

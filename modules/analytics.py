@@ -63,11 +63,11 @@ def render_dashboard_alerts(vini: list[dict], accent: str = "#C9A84C"):
             with st.expander(f"⚠️ Sotto-Scorta ({len(sotto_scorta)} etichette)", expanded=True):
                 for v, q, soglia in sotto_scorta[:15]:
                     st.markdown(
-                        f"<div style='padding:5px 0;border-bottom:1px solid #222;font-size:0.88em;'>"
-                        f"<b>{_html.escape(str(v.get('nome','')))}</b> "
-                        f"<span style='color:#888;'>({_html.escape(str(v.get('luogo','')))})</span> — "
+                        f"<div style='padding:6px 0;border-bottom:1px solid #2A2A2A;font-size:0.88em;color:#F0EDE8;'>"
+                        f"<b style='color:#F0EDE8;'>{_html.escape(str(v.get('nome','')))}</b> "
+                        f"<span style='color:#B0A89E;'>({_html.escape(str(v.get('luogo','')))})</span> — "
                         f"<span style='color:#f59e0b;font-weight:700;'>{q} pz</span> "
-                        f"<span style='color:#777;'>(soglia {soglia})</span></div>",
+                        f"<span style='color:#999;'>(soglia {soglia})</span></div>",
                         unsafe_allow_html=True,
                     )
     with c2:
@@ -75,10 +75,10 @@ def render_dashboard_alerts(vini: list[dict], accent: str = "#C9A84C"):
             with st.expander(f"🍷 Finestra di Beva — Da Stappare ({len(da_bere)})", expanded=True):
                 for v, lbl in da_bere[:15]:
                     st.markdown(
-                        f"<div style='padding:5px 0;border-bottom:1px solid #222;font-size:0.88em;'>"
-                        f"<b>{_html.escape(str(v.get('nome','')))}</b> "
-                        f"<span style='color:#888;'>{_html.escape(str(v.get('annata','')))}</span> — "
-                        f"<span style='color:{accent};'>{_html.escape(lbl)}</span></div>",
+                        f"<div style='padding:6px 0;border-bottom:1px solid #2A2A2A;font-size:0.88em;color:#F0EDE8;'>"
+                        f"<b style='color:#F0EDE8;'>{_html.escape(str(v.get('nome','')))}</b> "
+                        f"<span style='color:#B0A89E;'>{_html.escape(str(v.get('annata','')))}</span> — "
+                        f"<span style='color:{accent};font-weight:600;'>{_html.escape(lbl)}</span></div>",
                         unsafe_allow_html=True,
                     )
 
