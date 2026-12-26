@@ -14,6 +14,7 @@ from fpdf import FPDF
 from PIL import Image
 
 import supabase_client as db
+from modules import ai_scanner, excel_io, stripe_billing, analytics, portal
 
 # ─────────────────────────────────────────────────────────────────────────────
 # CONFIG & STILE
@@ -45,8 +46,12 @@ html, body {{
     color: {TEXT_MAIN} !important;
 }}
 .stApp, [data-testid="stAppViewContainer"],
-[data-testid="stMain"], [data-testid="block-container"] {{
+[data-testid="stMain"], [data-testid="block-container"],
+header[data-testid="stHeader"] {{
     background-color: {BG_DARK} !important;
+}}
+header[data-testid="stHeader"] * {{
+    color: {TEXT_MAIN} !important;
 }}
 
 /* ── TESTO GLOBALE — solo tag semantici, NO div generico ── */
@@ -173,7 +178,9 @@ div[data-baseweb="select"] span, div[data-baseweb="select"] div {{
 }}
 /* Step 2: primary button — stile bordeaux */
 [data-testid="baseButton-primary"],
-[data-testid="stBaseButton-primary"] {{
+[data-testid="stBaseButton-primary"],
+[data-testid="stFormSubmitButton"] button[kind="primary"],
+button[kind="primary"] {{
     background: linear-gradient(135deg, {PRIMARY}, #6B1414) !important;
     border: none !important;
     color: white !important;
@@ -181,7 +188,9 @@ div[data-baseweb="select"] span, div[data-baseweb="select"] div {{
     box-shadow: 0 2px 8px rgba(139,26,26,0.3) !important;
 }}
 [data-testid="baseButton-primary"]:hover,
-[data-testid="stBaseButton-primary"]:hover {{
+[data-testid="stBaseButton-primary"]:hover,
+[data-testid="stFormSubmitButton"] button[kind="primary"]:hover,
+button[kind="primary"]:hover {{
     background: linear-gradient(135deg, #a32020, {PRIMARY}) !important;
     border: none !important;
     color: white !important;
@@ -317,7 +326,7 @@ CATEGORIE_BASE = ["⚠️ DA CATALOGARE","Rossi","Bianchi","Spumanti","Champagne
 TIPI_VINO      = ["Fermo","Mosso","Frizzante","Metodo Classico","Charmat","Passito"]
 SCALA_ZUCCHERI = ["N.S.","Pas Dosé","Extra Brut","Brut","Extra Dry","Dry","Demi Sec","Dolce"]
 
-PIANI = {"base": "🥈 Base", "pro": "🥇 Pro", "enterprise": "💎 Enterprise"}
+PIANI = {"trial": "🌟 Trial", "base": "🥈 Base", "pro": "🥇 Pro", "enterprise": "💎 Enterprise"}
 
 def _get_secret(key: str, default: str = "") -> str:
     val = os.environ.get(key)
@@ -374,6 +383,21 @@ def calcola_totali(data):
     valore = sum(to_int(v.get("qta",0)) * to_float(v.get("prezzo",0)) for v in data if v.get("tipo_cat") != "Provati")
     return bottiglie, valore
 
+def _clear_data_caches():
+    db.get_vini.clear()
+    db.get_mignon.clear()
+    db.get_vini_portale.clear()
+
+def _is_titolare() -> bool:
+    if st.session_state.get("ruolo") == "superadmin":
+        return True
+    u = st.session_state.get("user") or {}
+    return u.get("ruolo_interno", "titolare") == "titolare"
+
+def _current_actor_email() -> str:
+    u = st.session_state.get("user") or {}
+    return u.get("utente_email") or u.get("email") or ""
+
 # ─────────────────────────────────────────────────────────────────────────────
 # PAGINE PUBBLICHE (accessibili senza login via query params)
 # ─────────────────────────────────────────────────────────────────────────────
@@ -383,6 +407,32 @@ portale_slug = params.get("portale", "")
 lista_slug   = params.get("lista", "")
 lista_luogo  = params.get("luogo", "")
 reset_token_param = params.get("reset", "")
+billing_status = params.get("billing", "")
+billing_session_id = params.get("session_id", "")
+
+# ─────────────────────────────────────────────────────────────────────────────
+# RITORNO DA STRIPE CHECKOUT (?billing=success&session_id=...)
+# ─────────────────────────────────────────────────────────────────────────────
+
+if billing_status == "success" and billing_session_id:
+    res_b, err_b = stripe_billing.verify_checkout_session(billing_session_id)
+    if res_b and res_b.get("tenant_id"):
+        db.update_tenant(res_b["tenant_id"], {
+            "piano": res_b["piano"],
+            "portale_attivo": True,
+            "stripe_customer_id": res_b.get("stripe_customer_id", ""),
+            "stripe_subscription_id": res_b.get("stripe_subscription_id", ""),
+        })
+        if st.session_state.get("user") and st.session_state.user.get("id") == res_b["tenant_id"]:
+            st.session_state.user = db.get_tenant(res_b["tenant_id"])
+            st.session_state.user["ruolo_interno"] = "titolare"
+        st.success(f"🎉 Abbonamento attivato con successo! Piano attivo: **{res_b['piano'].upper()}**.")
+        st.query_params.clear()
+    elif err_b:
+        st.error(f"⚠️ Verifica pagamento: {err_b}")
+elif billing_status == "cancel":
+    st.info("Pagamento annullato. Puoi attivare un piano in qualsiasi momento dalla sezione Abbonamento.")
+    st.query_params.clear()
 
 # ─────────────────────────────────────────────────────────────────────────────
 # RESET PASSWORD (route pubblica: ?reset=TOKEN)
@@ -422,160 +472,16 @@ if reset_token_param:
     st.stop()
 
 # ─────────────────────────────────────────────────────────────────────────────
-# LISTA OSPITI PER LUOGO (accessibile via QR code senza login)
+# LISTA OSPITI PER LUOGO (Carta dei Vini Interattiva QR 2.0)
 # ─────────────────────────────────────────────────────────────────────────────
 
 if lista_slug:
-    import urllib.parse
     tenant = db.get_tenant_by_slug_lista(lista_slug)
     if not tenant:
         st.error("Lista non trovata.")
         st.stop()
-
-    tid = tenant["id"]
-    tutti_vini = db.get_vini(tid)
-
-    # Filtra per luogo se specificato
-    if lista_luogo:
-        vini_lista = [v for v in tutti_vini
-                      if v.get("luogo","").lower() == lista_luogo.lower()
-                      and to_int(v.get("qta",0)) > 0
-                      and v.get("tipo_cat") != "Provati"]
-        titolo_luogo = lista_luogo
-    else:
-        vini_lista = [v for v in tutti_vini
-                      if to_int(v.get("qta",0)) > 0
-                      and v.get("tipo_cat") != "Provati"]
-        titolo_luogo = "Tutta la Cantina"
-
-    # Raggruppa per categoria
-    categorie = {}
-    for v in vini_lista:
-        cat = v.get("tipo_cat", "Altro")
-        categorie.setdefault(cat, []).append(v)
-
-    ord_cat = [c for c in CATEGORIE_BASE if c in categorie] + \
-              [c for c in categorie if c not in CATEGORIE_BASE]
-
-    # CSS premium mobile-first per lista ospiti
-    st.markdown(f"""
-    <style>
-    @import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;600;700&family=Inter:wght@300;400;500&display=swap');
-    html, body, .stApp, [data-testid="stAppViewContainer"] {{
-        background: linear-gradient(135deg, #1a0a0a 0%, #0d0d0d 100%) !important;
-        font-family: 'Inter', sans-serif !important;
-    }}
-    [data-testid="stSidebar"] {{ display: none !important; }}
-    [data-testid="stHeader"] {{ display: none !important; }}
-    .block-container {{ padding: 0 !important; max-width: 100% !important; }}
-    .lista-hero {{
-        background: linear-gradient(180deg, #2d0808 0%, #1a0505 60%, #0d0d0d 100%);
-        padding: 48px 24px 36px;
-        text-align: center;
-        border-bottom: 1px solid #3a1a1a;
-    }}
-    .lista-cantina {{ font-family: 'Playfair Display', serif; font-size: 2em; color: #C9A84C; font-weight: 700; }}
-    .lista-sede {{ font-size: 0.95em; color: rgba(255,255,255,0.5); margin-top: 6px; letter-spacing: 2px; text-transform: uppercase; }}
-    .lista-count {{ font-size: 0.82em; color: #888; margin-top: 12px; }}
-    .cat-header {{
-        font-family: 'Playfair Display', serif;
-        font-size: 1.3em; color: #C9A84C;
-        border-bottom: 1px solid #3a1a1a;
-        padding: 24px 20px 10px;
-        margin: 0; letter-spacing: 1px;
-    }}
-    .wine-row {{
-        display: flex; align-items: flex-start;
-        padding: 14px 20px; border-bottom: 1px solid #1e1e1e;
-        transition: background 0.15s;
-    }}
-    .wine-row:hover {{ background: #1a1005; }}
-    .wine-num {{
-        font-size: 0.75em; color: #555;
-        min-width: 28px; padding-top: 3px;
-    }}
-    .wine-thumb {{
-        width: 40px; height: 54px; object-fit: cover;
-        border-radius: 4px; margin-right: 12px;
-        border: 1px solid #2a2a2a; flex-shrink: 0;
-    }}
-    .wine-thumb-empty {{
-        width: 40px; height: 54px; border-radius: 4px;
-        margin-right: 12px; flex-shrink: 0;
-        background: #1a1a1a; border: 1px solid #2a2a2a;
-        display: flex; align-items: center; justify-content: center;
-        font-size: 1.2em; color: #333;
-    }}
-    .wine-info {{ flex: 1; }}
-    .wine-nome {{ font-weight: 600; color: #F0EDE8; font-size: 0.98em; }}
-    .wine-sub {{ color: #888; font-size: 0.78em; margin-top: 2px; }}
-    .wine-fmt {{ color: #666; font-size: 0.72em; margin-top: 2px; }}
-    .wine-qta {{
-        font-size: 0.75em; text-align: right;
-        min-width: 50px; padding-top: 3px;
-    }}
-    .wine-qta .num {{ font-size: 1.3em; font-weight: 700; color: #C9A84C; }}
-    .wine-qta .lbl {{ color: #555; }}
-    .footer-lista {{ text-align:center; padding: 32px 20px; color: #444; font-size:0.75em; }}
-    p, span, div {{ color: #F0EDE8 !important; }}
-    </style>
-    """, unsafe_allow_html=True)
-
-    # Hero — uso HTML compatto su una sola stringa (evita parsing markdown multiline)
-    logo = tenant.get("logo_url", "")
-    logo_tag = f'<img src="{logo}" style="height:64px;border-radius:50%;margin-bottom:12px;display:block;margin:0 auto 12px;"/>' if logo else ''
-    n = len(vini_lista)
-    hero_html = (f'<div class="lista-hero">{logo_tag}'
-                 f'<div style="font-size:2.4em;margin-bottom:6px;">\U0001f377</div>'
-                 f'<div class="lista-cantina">{tenant["nome"]}</div>'
-                 f'<div class="lista-sede">\U0001f4cd\u00a0{titolo_luogo}</div>'
-                 f'<div class="lista-count">{n} vin{"o" if n==1 else "i"} disponibil{"e" if n==1 else "i"}</div>'
-                 f'</div>')
-    st.markdown(hero_html, unsafe_allow_html=True)
-
-    # Lista per categoria
-    for cat in ord_cat:
-        vini_cat = categorie[cat]
-        st.markdown(f'<div class="cat-header">🍾 {cat} <span style="font-size:0.6em;color:#555;font-family:Inter;">({len(vini_cat)})</span></div>', unsafe_allow_html=True)
-        for idx, v in enumerate(sorted(vini_cat, key=lambda x: x.get("nome","")), 1):
-            az   = v.get("azienda","")
-            ann  = v.get("annata","")
-            vit  = v.get("vitigno","")
-            fmt  = v.get("formato","0.75 L")
-            q    = to_int(v.get("qta",0))
-            sub  = " · ".join(filter(None, [az, ann, vit]))
-            foto = v.get("foto_url", "")
-            thumb_html = f'<img class="wine-thumb" src="{foto}" alt=""/>' if foto else '<div class="wine-thumb-empty">🍷</div>'
-            st.markdown(f"""
-            <div class="wine-row">
-                <div class="wine-num">{idx}</div>
-                {thumb_html}
-                <div class="wine-info">
-                    <div class="wine-nome">{v['nome']}</div>
-                    {f'<div class="wine-sub">{sub}</div>' if sub else ''}
-                    <div class="wine-fmt">🍾 {fmt}</div>
-                </div>
-                <div class="wine-qta">
-                    <div class="num">{q}</div>
-                    <div class="lbl">bott.</div>
-                </div>
-            </div>
-            """, unsafe_allow_html=True)
-
-    st.markdown(
-        '<div style="border-top:1px solid #2a1a1a;margin-top:24px;padding:32px 20px 20px;text-align:center;">'
-        f'<div style="font-family:Playfair Display,serif;font-size:1em;color:#C9A84C;margin-bottom:6px;">'
-        f'Desideri gestire la tua cantina digitale?</div>'
-        f'<a href="{APP_BASE_URL}/" target="_blank" '
-        f'style="display:inline-block;background:#8B1A1A;color:white;text-decoration:none;'
-        f'padding:10px 28px;border-radius:8px;font-size:0.88em;font-weight:600;margin:8px 0;'
-        f'letter-spacing:0.5px;">🍷 Scopri CantinaPro</a>'
-        f'<div style="font-size:0.72em;color:#444;margin-top:16px;">'
-        f'Lista aggiornata in tempo reale &nbsp;·&nbsp; '
-        f'<span style="color:#8B1A1A;">CantinaPro</span></div>'
-        '</div>',
-        unsafe_allow_html=True
-    )
+    tutti_vini = db.get_vini(tenant["id"])
+    portal.render_lista_qr(tenant, tutti_vini, lista_luogo, CATEGORIE_BASE, APP_BASE_URL)
     st.stop()
 
 
@@ -584,40 +490,8 @@ if portale_slug:
     if not tenant:
         st.error("Portale non trovato o non attivo.")
         st.stop()
-
     vini = db.get_vini_portale(tenant["id"])
-
-    # Hero
-    logo = tenant.get("logo_url", "")
-    st.markdown(f"""
-    <div class="portale-hero">
-        {'<img src="'+logo+'" style="height:80px;border-radius:50%;margin-bottom:16px;" />' if logo else '🍷'}
-        <h1 style="color:white;font-size:2.4em;margin:0;">{tenant["nome"]}</h1>
-        <p style="color:rgba(255,255,255,0.7);margin-top:8px;">Selezione vini pregiati — Catalogo aggiornato</p>
-    </div>
-    """, unsafe_allow_html=True)
-
-    # Filtro categoria
-    cats = sorted(list(set(v.get("tipo_cat","") for v in vini)))
-    cat_scelta = st.selectbox("🍾 Categoria", ["Tutte"] + cats)
-    cerca = st.text_input("🔍 Cerca vino...", "").lower()
-
-    vini_filtrati = [v for v in vini
-                     if (cat_scelta == "Tutte" or v.get("tipo_cat") == cat_scelta)
-                     and (not cerca or cerca in v.get("nome","").lower() or cerca in v.get("azienda","").lower())]
-
-    st.markdown(f"**{len(vini_filtrati)} vini disponibili**")
-    cols = st.columns(3)
-    for i, v in enumerate(vini_filtrati):
-        with cols[i % 3]:
-            with st.container():
-                if v.get("foto_url"):
-                    st.image(v["foto_url"], use_container_width=True)
-                st.markdown(f"**{v['nome']}**")
-                st.caption(f"{v.get('azienda','')} · {v.get('annata','')}")
-                st.markdown(f"🍇 {v.get('vitigno','')} · {v.get('formato','0.75 L')}")
-                st.markdown(f"💶 **€ {float(str(v.get('prezzo',0)).replace(',','.')):,.2f}** · Qta: {v['qta']}")
-                st.markdown("---")
+    portal.render_portale_vendita(tenant, vini)
     st.stop()
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -627,10 +501,10 @@ if portale_slug:
 def _invia_email_notifica(nome: str, email: str, piano: str):
     """Invia email di notifica a direzione@serrastudio.it per ogni nuova registrazione."""
     try:
-        smtp_host = st.secrets.get("SMTP_HOST", "")
-        smtp_port = int(st.secrets.get("SMTP_PORT", 587))
-        smtp_user = st.secrets.get("SMTP_USER", "")
-        smtp_pass = st.secrets.get("SMTP_PASS", "")
+        smtp_host = _get_secret("SMTP_HOST", "")
+        smtp_port = int(_get_secret("SMTP_PORT", "587"))
+        smtp_user = _get_secret("SMTP_USER", "")
+        smtp_pass = _get_secret("SMTP_PASS", "")
         if not smtp_host or not smtp_user:
             return  # SMTP non configurato, skip silenzioso
 
@@ -645,9 +519,9 @@ def _invia_email_notifica(nome: str, email: str, piano: str):
 <html><body style="font-family:Arial,sans-serif;color:#333;">
 <h2 style="color:#8B1A1A;">🍷 Nuova registrazione CantinaPro</h2>
 <table style="border-collapse:collapse;width:100%;">
-  <tr><td style="padding:8px;font-weight:bold;">Nome cantina</td><td style="padding:8px;">{nome}</td></tr>
-  <tr style="background:#f9f9f9;"><td style="padding:8px;font-weight:bold;">Email</td><td style="padding:8px;">{email}</td></tr>
-  <tr><td style="padding:8px;font-weight:bold;">Piano</td><td style="padding:8px;">{piano}</td></tr>
+  <tr><td style="padding:8px;font-weight:bold;">Nome cantina</td><td style="padding:8px;">{_html.escape(nome)}</td></tr>
+  <tr style="background:#f9f9f9;"><td style="padding:8px;font-weight:bold;">Email</td><td style="padding:8px;">{_html.escape(email)}</td></tr>
+  <tr><td style="padding:8px;font-weight:bold;">Piano</td><td style="padding:8px;">{_html.escape(piano)}</td></tr>
   <tr style="background:#f9f9f9;"><td style="padding:8px;font-weight:bold;">Data registrazione</td><td style="padding:8px;">{oggi.strftime('%d/%m/%Y')}</td></tr>
   <tr><td style="padding:8px;font-weight:bold;">Scadenza trial</td><td style="padding:8px;color:#8B1A1A;"><b>{scadenza.strftime('%d/%m/%Y')}</b></td></tr>
 </table>
@@ -659,17 +533,18 @@ def _invia_email_notifica(nome: str, email: str, piano: str):
             server.starttls()
             server.login(smtp_user, smtp_pass)
             server.sendmail(smtp_user, "direzione@serrastudio.it", msg.as_string())
-    except Exception:
-        pass  # Non bloccare la registrazione se email fallisce
+    except Exception as _smtp_err:
+        import sys
+        print(f"[SMTP NOTIFY ERR] {_smtp_err}", file=sys.stderr)
 
 
 def _invia_email_reset(email_dest: str, token: str):
     """Invia email con link di reset password all'utente."""
     try:
-        smtp_host = st.secrets.get("SMTP_HOST", "")
-        smtp_port = int(st.secrets.get("SMTP_PORT", 587))
-        smtp_user = st.secrets.get("SMTP_USER", "")
-        smtp_pass = st.secrets.get("SMTP_PASS", "")
+        smtp_host = _get_secret("SMTP_HOST", "")
+        smtp_port = int(_get_secret("SMTP_PORT", "587"))
+        smtp_user = _get_secret("SMTP_USER", "")
+        smtp_pass = _get_secret("SMTP_PASS", "")
         if not smtp_host or not smtp_user:
             return
         reset_url = f"{APP_BASE_URL}?reset={token}"
@@ -702,21 +577,24 @@ Se non hai richiesto il reset, ignora questa email.</p>
         print(f"[SMTP RESET ERR] {_smtp_err}", file=sys.stderr)
 
 def _banner_trial(user: dict):
-    """Mostra banner se l'account è in periodo di trial."""
+    """Mostra banner se l'account è in periodo di trial (usa trial_expires_at con fallback note_admin)."""
     if user.get("piano") != "trial":
         return
-    note = user.get("note_admin", "")
     try:
-        scad_str = next((p.split(":",1)[1] for p in note.split("|") if p.startswith("TRIAL_UNTIL")), None)
+        scad_str = (user.get("trial_expires_at") or "").strip()[:10]
+        if not scad_str:
+            note = user.get("note_admin", "")
+            scad_str = next((p.split(":",1)[1].strip()[:10] for p in note.split("|") if p.startswith("TRIAL_UNTIL")), "")
         if not scad_str:
             return
-        scad = datetime.date.fromisoformat(scad_str.strip())
+        scad = datetime.date.fromisoformat(scad_str)
         rimasti = (scad - datetime.date.today()).days
         if rimasti < 0:
-            st.error("⚠️ Il tuo periodo di prova è scaduto. Contatta direzione@serrastudio.it per attivare un piano.")
-            st.stop()
+            st.error("⚠️ Il tuo periodo di prova è scaduto. Attiva un piano nella sezione **💳 Abbonamento** per continuare.")
+            if st.session_state.get("page") != "abbonamento":
+                st.session_state.page = "abbonamento"
         elif rimasti <= 3:
-            st.warning(f"⏳ Il tuo periodo di prova scade tra **{rimasti} giorn{'o' if rimasti==1 else 'i'}**. Contattaci per continuare!")
+            st.warning(f"⏳ Il tuo periodo di prova scade tra **{rimasti} giorn{'o' if rimasti==1 else 'i'}**. Passa a Base o Pro in **💳 Abbonamento**!")
         else:
             st.info(f"🌟 Stai usando CantinaPro in **prova gratuita** — scade il {scad.strftime('%d/%m/%Y')} ({rimasti} giorni rimasti).")
     except Exception:
@@ -738,9 +616,8 @@ def show_login():
 
         # ── TAB LOGIN ──────────────────────────────────────────────────────────
         with tab_login:
-            st.markdown(f"<div style='background:{CARD_BG};border:1px solid #222;border-radius:16px;padding:28px;margin-top:12px;'>", unsafe_allow_html=True)
             with st.form("login_form"):
-                st.markdown("<div style='font-weight:600;font-size:1em;margin-bottom:16px;'>Accedi al tuo account</div>", unsafe_allow_html=True)
+                st.markdown(f"<div style='font-weight:600;font-size:1.05em;color:{TEXT_MAIN};margin-bottom:12px;'>Accedi al tuo account</div>", unsafe_allow_html=True)
                 email_l = st.text_input("Email", placeholder="nome@email.com", key="login_email")
                 pwd_l   = st.text_input("Password", type="password", placeholder="••••••••", key="login_pwd")
                 sub_l   = st.form_submit_button("🔓 ACCEDI", use_container_width=True, type="primary")
@@ -759,7 +636,6 @@ def show_login():
                         st.rerun()
                     else:
                         st.error("❌ Credenziali non valide.")
-            st.markdown("</div>", unsafe_allow_html=True)
 
             # ── DIMENTICATO LA PASSWORD ────────────────────────────────────
             with st.expander("🔑 Hai dimenticato la password?"):
@@ -779,9 +655,10 @@ def show_login():
         # ── TAB REGISTRAZIONE ──────────────────────────────────────────────────
         with tab_reg:
             st.markdown(f"""
-            <div style='background:{CARD_BG};border:1px solid {PRIMARY};border-radius:16px;padding:28px;margin-top:12px;'>
+            <div style='margin:8px 0 12px;'>
             <div style='font-weight:600;font-size:1em;margin-bottom:4px;color:{ACCENT};'>✨ Inizia gratis — 14 giorni di prova</div>
-            <div style='font-size:0.82em;color:{TEXT_MUTED};margin-bottom:16px;'>Nessuna carta di credito richiesta. Accesso immediato.</div>
+            <div style='font-size:0.82em;color:{TEXT_MUTED};'>Nessuna carta di credito richiesta. Accesso immediato.</div>
+            </div>
             """, unsafe_allow_html=True)
 
             with st.form("reg_form"):
@@ -820,6 +697,7 @@ def show_login():
                         "attivo": True,
                         "portale_slug": slug,
                         "portale_attivo": False,
+                        "trial_expires_at": scadenza,
                         "note_admin": f"TRIAL_UNTIL:{scadenza}|Registrazione autonoma",
                     })
 
@@ -830,9 +708,7 @@ def show_login():
                     else:
                         st.error("❌ Errore durante la registrazione. Riprova o contatta il supporto.")
 
-            st.markdown("</div>", unsafe_allow_html=True)
-
-        st.markdown(f"<div style='text-align:center;margin-top:20px;color:{TEXT_MUTED};font-size:0.78em;'>CantinaPro Platform · &copy; 2025 SerraStudio</div>", unsafe_allow_html=True)
+        st.markdown(f"<div style='text-align:center;margin-top:20px;color:{TEXT_MUTED};font-size:0.78em;'>CantinaPro Platform · &copy; 2026 SerraStudio</div>", unsafe_allow_html=True)
 
 # ─────────────────────────────────────────────────────────────────────────────
 # UTILITY (proseguo — to_float/to_int/calcola_totali già definite sopra)
@@ -1159,18 +1035,20 @@ def genera_pdf_etichette(lista, titolo="Etichette", num_offset=0):
         img_h = 38
         if foto_url:
             try:
-                if os.path.exists(foto_url):
-                    pdf.image(foto_url, x=x + E_W/2 - 12, y=img_y, h=img_h)
-                else:
+                local_path = db.resolve_image_path(foto_url)
+                if local_path:
+                    pdf.image(local_path, x=x + E_W/2 - 12, y=img_y, h=img_h)
+                elif foto_url.startswith(("http://", "https://")):
                     req = urllib.request.Request(foto_url, headers={"User-Agent": "Mozilla/5.0"})
                     with urllib.request.urlopen(req, timeout=5) as resp:
                         img_data = resp.read()
                     tmp = tempfile.NamedTemporaryFile(suffix=".jpg", delete=False)
                     tmp.write(img_data)
                     tmp.close()
-                    # Centra l'immagine orizzontalmente
                     pdf.image(tmp.name, x=x + E_W/2 - 12, y=img_y, h=img_h)
                     os.unlink(tmp.name)
+                else:
+                    raise FileNotFoundError("Immagine locale non trovata")
             except Exception:
                 # Se fallisce, metti placeholder
                 pdf.set_xy(x + 2, img_y + 10)
@@ -1264,24 +1142,29 @@ def sidebar_superadmin():
 
 def sidebar_admin(tenant):
     with st.sidebar:
-        logo = tenant.get("logo_url","")
+        logo = _html.escape(tenant.get("logo_url",""), quote=True)
+        nome_t = _html.escape(str(tenant.get('nome','La Mia Cantina')))
         st.markdown(f"""
         <div style="padding:20px 16px 10px;text-align:center;">
             {'<img src="'+logo+'" style="height:50px;border-radius:50%;margin-bottom:6px;" />' if logo else '<div style="font-size:2em;">🍷</div>'}
-            <div style="font-weight:700;font-size:1.1em;color:{ACCENT};">{tenant.get('nome','La Mia Cantina')}</div>
+            <div style="font-weight:700;font-size:1.1em;color:{ACCENT};">{nome_t}</div>
             <div style="font-size:0.7em;color:{TEXT_MUTED};">{PIANI.get(tenant.get('piano','base'),'Base')}</div>
         </div>
         <hr style="margin:4px 0 12px;">
         """, unsafe_allow_html=True)
 
         nav = [
-            ("dashboard",  "📊", "Dashboard"),
-            ("vini",       "🍷", "I Miei Vini"),
-            ("mignon",     "🥃", "Mignon"),
-            ("portale",    "🌐", "Portale Vendita"),
-            ("statistiche","📈", "Statistiche"),
-            ("impostazioni","⚙️","Impostazioni"),
+            ("dashboard",   "📊", "Dashboard"),
+            ("vini",        "🍷", "I Miei Vini"),
+            ("mignon",      "🥃", "Mignon"),
+            ("movimenti",   "📜", "Movimenti"),
+            ("portale",     "🌐", "Portale Vendita"),
+            ("statistiche", "📈", "Statistiche"),
         ]
+        if _is_titolare():
+            nav.append(("abbonamento", "💳", "Abbonamento"))
+            nav.append(("impostazioni", "⚙️", "Impostazioni"))
+
         for page_id, icon, label in nav:
             active = st.session_state.page == page_id
             if st.button(f"{icon}  {label}", key=f"nav_{page_id}", use_container_width=True,
@@ -1291,10 +1174,14 @@ def sidebar_admin(tenant):
                 st.rerun()
 
         st.markdown("<hr>", unsafe_allow_html=True)
+        u_cur = st.session_state.get("user") or {}
+        u_lbl = _html.escape(str(u_cur.get("utente_nome") or tenant.get("nome", "")))
+        r_lbl = "👑 Titolare" if _is_titolare() else "🍷 Sommelier / Staff"
         st.markdown(f"""
         <div style="padding:10px 14px;">
             <div style="font-size:0.75em;color:{TEXT_MUTED};">Connesso come</div>
-            <div style="font-weight:600;font-size:0.85em;">{tenant.get('nome','')}</div>
+            <div style="font-weight:600;font-size:0.85em;">{u_lbl}</div>
+            <div style="font-size:0.72em;color:{ACCENT};margin-top:2px;">{r_lbl}</div>
         </div>
         """, unsafe_allow_html=True)
 
@@ -1434,17 +1321,19 @@ def dialog_scheda(v):
             if not val or val in ("N.D.", "", "0", "0.0", "0,00"): val = "—"
             return (f'<div style="margin-bottom:10px;line-height:1.4;">'
                     f'<span style="color:#C9A84C;font-weight:700;font-size:0.8em;letter-spacing:0.5px;text-transform:uppercase;">{icon} {label}</span>'
-                    f'<br><span style="color:#F0EDE8;font-size:1em;">{val}</span></div>')
+                    f'<br><span style="color:#F0EDE8;font-size:1em;">{_html.escape(str(val))}</span></div>')
 
         precio = to_float(v.get("prezzo", 0))
+        prezzo_vend = to_float(v.get("prezzo_vendita", 0))
         luogo = v.get("luogo", "—")
         colloc = f' · {v.get("collocazione")}' if v.get("collocazione") else ""
         prov = v.get("provenienza", "")
+        mat_lbl, _ = analytics.stato_maturazione(v.get("beva_da"), v.get("beva_a"))
 
-        vid_short = str(v.get('id',''))[:8]
+        vid_short = _html.escape(str(v.get('id',''))[:8])
         html = (
             f'<div style="font-size:0.72em;color:#888;font-family:monospace;margin-bottom:6px;">ID: {vid_short}</div>'
-            f'<h3 style="color:#C9A84C;margin-bottom:16px;font-size:1.3em;border-bottom:1px solid #2A2A2A;padding-bottom:10px;">{v["nome"]}</h3>'
+            f'<h3 style="color:#C9A84C;margin-bottom:16px;font-size:1.3em;border-bottom:1px solid #2A2A2A;padding-bottom:10px;">{_html.escape(str(v.get("nome","")))}</h3>'
             + r("🏭", "Cantina", v.get("azienda", ""))
             + r("📅", "Annata", v.get("annata", ""))
             + r("📊", "Gradi", f'{v.get("gradi","")}%' if v.get("gradi") else "")
@@ -1452,7 +1341,11 @@ def dialog_scheda(v):
             + r("🍾", "Tipo", v.get("tipo_vino", ""))
             + r("🍬", "Zucchero", v.get("zucchero", ""))
             + r("📏", "Formato", v.get("formato", ""))
-            + r("💶", "Prezzo", f"€ {precio:,.2f}")
+            + (r("💶", "Prezzo Acquisto", f"€ {precio:,.2f}") if _is_titolare() else "")
+            + (r("🏷️", "Prezzo Carta / Vendita", f"€ {prezzo_vend:,.2f}") if prezzo_vend > 0 else "")
+            + (r("⏳", "Maturazione", mat_lbl) if mat_lbl else "")
+            + (r("🌡️", "Temp. Servizio", v.get("temperatura_servizio", "")) if v.get("temperatura_servizio") else "")
+            + (r("🍽️", "Abbinamenti", v.get("abbinamenti", "")) if v.get("abbinamenti") else "")
             + r("📍", "Sede", f"{luogo}{colloc}")
             + (r("🎁", "Fonte", prov) if prov else "")
         )
@@ -1461,9 +1354,9 @@ def dialog_scheda(v):
     if v.get("note") or v.get("giudizio"):
         st.divider()
         if v.get("note"):
-            st.markdown(f'<div><span style="color:#C9A84C;font-weight:700;font-size:0.8em;">📝 NOTE</span><br><span style="color:#F0EDE8;">{v["note"]}</span></div>', unsafe_allow_html=True)
+            st.markdown(f'<div><span style="color:#C9A84C;font-weight:700;font-size:0.8em;">📝 NOTE</span><br><span style="color:#F0EDE8;">{_html.escape(str(v["note"]))}</span></div>', unsafe_allow_html=True)
         if v.get("giudizio"):
-            st.markdown(f'<div style="margin-top:10px;"><span style="color:#C9A84C;font-weight:700;font-size:0.8em;">🍷 GIUDIZIO</span><br><span style="color:#F0EDE8;">{v["giudizio"]}</span></div>', unsafe_allow_html=True)
+            st.markdown(f'<div style="margin-top:10px;"><span style="color:#C9A84C;font-weight:700;font-size:0.8em;">🍷 GIUDIZIO</span><br><span style="color:#F0EDE8;">{_html.escape(str(v["giudizio"]))}</span></div>', unsafe_allow_html=True)
 
 
 @st.dialog("🍷 Stappa e Giudica")
@@ -1473,14 +1366,21 @@ def dialog_stappa(v, tenant_id, tipo):
     st.markdown(f"**Quantità attuale:** {v['qta']} pz")
     if st.button("✅ Confermo lo stappo", type="primary"):
         if tipo == "vini":
-            if int(v.get("qta",1)) > 1:
-                db.update_vino(v["id"], tenant_id, {"qta": int(v["qta"])-1})
+            q_prima = to_int(v.get("qta", 1))
+            if q_prima > 1:
+                db.update_vino(v["id"], tenant_id, {"qta": q_prima - 1})
                 copia = {k:val for k,val in v.items() if k not in ("id","created_at")}
                 copia.update({"qta":0,"tipo_cat":"Provati","giudizio":giudizio,"cat_origine":v.get("tipo_cat","Rossi"),"tenant_id":tenant_id})
                 db.insert_vino(tenant_id, copia)
             else:
                 db.update_vino(v["id"], tenant_id, {"qta":0,"tipo_cat":"Provati","giudizio":giudizio,"cat_origine":v.get("tipo_cat","Rossi")})
-        db.get_vini.clear()
+            db.log_movimento(
+                tenant_id, v.get("id"), v.get("nome", ""), "stappo", -1,
+                max(0, q_prima - 1), to_float(v.get("prezzo", 0)),
+                giudizio[:120] if giudizio else "Bottiglia stappata",
+                _current_actor_email(),
+            )
+        _clear_data_caches()
         st.rerun()
 
 @st.dialog("🗑️ Elimina vino")
@@ -1503,12 +1403,17 @@ def dialog_delete(v, tipo):
                         break
             except Exception:
                 pass
+        q_del = to_int(v.get("qta", 0))
         if tipo == "vini":
             db.delete_vino(v["id"], v.get("tenant_id", ""))
         else:
             db.delete_mignon(v["id"], v.get("tenant_id", ""))
-        db.get_vini.clear()
-        db.get_mignon.clear()
+        if q_del > 0:
+            db.log_movimento(
+                v.get("tenant_id", ""), v.get("id"), v.get("nome", ""), "elimina", -q_del, 0,
+                to_float(v.get("prezzo", 0)), "Scheda eliminata", _current_actor_email()
+            )
+        _clear_data_caches()
         st.success(f"✅ '{v.get('nome','')}' eliminato.")
         st.rerun()
 
@@ -1518,15 +1423,52 @@ def dialog_delete(v, tipo):
 
 def form_vino(tenant_id, tipo="vini", vino_esistente=None):
     """Ritorna True se il form è stato inviato con successo."""
-    v = vino_esistente or {}
+    v = dict(vino_esistente or {})
     folder = tipo
     is_edit = v.get("id") is not None
 
-    # Dati esistenti per categorie e luoghi
+    # Controllo limite etichette del piano (solo su nuovi inserimenti)
+    tenant_cur = st.session_state.get("tenant_view") or st.session_state.get("user") or {}
+    plan_limits = stripe_billing.get_plan_limits(tenant_cur.get("piano", "base"))
+    if not is_edit and tipo == "vini":
+        n_att = db.count_etichette_attive(tenant_id)
+        if n_att >= plan_limits["max_etichette"]:
+            st.warning(
+                f"⚠️ Hai raggiunto il limite di **{plan_limits['max_etichette']} etichette** del piano {plan_limits['label']}. "
+                f"Passa al piano **Pro** nella sezione **💳 Abbonamento** per etichette illimitate."
+            )
+            return False
+
+    # AI Scan Etichetta (solo nuovi vini e se incluso nel piano)
+    ai_state_key = f"ai_prefill_{tipo}_{v.get('id', 'new')}"
+    if not is_edit and tipo == "vini":
+        with st.container():
+            if plan_limits.get("ai_scan", False):
+                st.markdown(f"<div style='font-size:0.88em;font-weight:600;color:{ACCENT};margin-bottom:4px;'>✨ Compilazione Rapida AI da Etichetta</div>", unsafe_allow_html=True)
+                ai_c1, ai_c2 = st.columns([2, 1])
+                ai_file = ai_c1.file_uploader("Carica o scatta foto etichetta per estrarre i dati con AI", type=["jpg", "jpeg", "png"], key=f"ai_up_{tipo}")
+                if ai_c2.button("✨ Analizza con AI", key=f"ai_btn_{tipo}", use_container_width=True, disabled=(ai_file is None)):
+                    with st.spinner("🔍 Lettura etichetta in corso..."):
+                        dati_ai, err_ai = ai_scanner.analizza_etichetta(ai_file.getvalue())
+                    if dati_ai:
+                        st.session_state[ai_state_key] = dati_ai
+                        st.session_state[f"{ai_state_key}_bytes"] = ai_file.getvalue()
+                        st.success("✅ Etichetta letta! Controlla i campi precompilati qui sotto e clicca INSERISCI.")
+                    else:
+                        st.warning(err_ai)
+            else:
+                st.caption("✨ *AI Scan Etichetta disponibile dal piano **Pro** (sezione Abbonamento).*")
+
+    if not is_edit and st.session_state.get(ai_state_key):
+        for k_ai, val_ai in st.session_state[ai_state_key].items():
+            if val_ai not in (None, ""):
+                v[k_ai] = val_ai
+
+    # Dati esistenti per categorie e luoghi (tabella reale sedi)
     tutti_vini = db.get_vini(tenant_id) if tipo == "vini" else db.get_mignon(tenant_id)
-    luoghi_in_db = sorted(set(x.get("luogo","") for x in tutti_vini if x.get("luogo")))
+    sedi_db = db.get_sedi(tenant_id)
     cats_in_db   = sorted(set(x.get("tipo_cat","") for x in tutti_vini if x.get("tipo_cat")))
-    luoghi_full  = sorted(set(["Casa Principale","Casa al Mare","Casa in Montagna","Ufficio"] + luoghi_in_db))
+    luoghi_full  = sorted(set(["Casa Principale","Casa al Mare","Casa in Montagna","Ufficio"] + sedi_db))
     cats_full    = list(dict.fromkeys(CATEGORIE_BASE + [c for c in cats_in_db if c not in CATEGORIE_BASE]))
 
     with st.form(f"form_vino_{v.get('id','new')}_{tipo}"):
@@ -1538,10 +1480,15 @@ def form_vino(tenant_id, tipo="vini", vino_esistente=None):
             vitigno= st.text_input("🍇 Vitigno", v.get("vitigno",""))
             gradi  = st.text_input("% Gradi alcolici", v.get("gradi",""))
         with co2:
-            prezzo = st.number_input("💶 Prezzo (€)", value=to_float(v.get("prezzo",0)), step=0.5)
+            if _is_titolare():
+                prezzo = st.number_input("💶 Prezzo Acquisto (€)", value=to_float(v.get("prezzo",0)), step=0.5)
+            else:
+                prezzo = to_float(v.get("prezzo", 0))
+            prezzo_vendita = st.number_input("🏷️ Prezzo Carta / Vendita (€)", value=to_float(v.get("prezzo_vendita",0)), step=0.5, help="Mostrato nella Carta Vini QR e nel Portale Vendita")
             qta    = st.number_input("📦 Quantità", value=to_int(v.get("qta",1)), min_value=0)
-            fmt_in = st.text_input("🍾 Formato (es: 0.75)", v.get("formato","0.75").split("(")[0].replace("L","").strip() or "0.75")
-            prov   = st.text_input("🎁 Fonte / Regalo", v.get("provenienza",""))
+            soglia_minima = st.number_input("⚠️ Soglia minima (alert riordino)", value=to_int(v.get("soglia_minima",0)), min_value=0)
+            fmt_in = st.text_input("🍾 Formato (es: 0.75)", str(v.get("formato","0.75")).split("(")[0].replace("L","").strip() or "0.75")
+            prov   = st.text_input("🎁 Fonte / Provenienza", v.get("provenienza",""))
 
         if tipo == "vini":
             co3,co4 = st.columns(2)
@@ -1558,9 +1505,16 @@ def form_vino(tenant_id, tipo="vini", vino_esistente=None):
                                            index=luoghi_full.index(v.get("luogo","Casa Principale")) if v.get("luogo") in luoghi_full else 0)
                 new_luogo   = st.text_input("…o nuova sede", "")
                 collocazione= st.text_input("📦 Posizione (es. Scaffale B)", v.get("collocazione",""))
+                temp_serv   = st.text_input("🌡️ Temp. servizio (es. 16-18 °C)", v.get("temperatura_servizio",""))
+
+            co5, co6, co7 = st.columns([1, 1, 2])
+            beva_da = co5.number_input("⏳ Beva ottimale DA (anno)", min_value=0, max_value=2100, value=int(v.get("beva_da") or 0), step=1, help="0 = non impostato")
+            beva_a  = co6.number_input("⏳ Beva ottimale A (anno)", min_value=0, max_value=2100, value=int(v.get("beva_a") or 0), step=1, help="0 = non impostato")
+            abbinamenti = co7.text_input("🍽️ Abbinamenti consigliati", v.get("abbinamenti",""), placeholder="Es. Carni rosse, formaggi stagionati")
         else:
             sel_cat="Mignon"; new_cat=""; tipo_vino="Fermo"; zucchero="N.S."
             sel_luogo="Casa Principale"; new_luogo=""; collocazione=""
+            temp_serv=""; beva_da=0; beva_a=0; abbinamenti=""
 
         note = st.text_area("📝 Note", v.get("note",""), height=80)
         foto = st.file_uploader("📸 Foto etichetta", type=["jpg","jpeg","png"])
@@ -1575,26 +1529,50 @@ def form_vino(tenant_id, tipo="vini", vino_esistente=None):
                 st.error("Il nome è obbligatorio.")
                 return False
             foto_url = v.get("foto_url","")
-            if foto: foto_url = salva_img_cloud(foto, folder)
+            if foto:
+                foto_url = salva_img_cloud(foto, folder)
+            elif not is_edit and st.session_state.get(f"{ai_state_key}_bytes"):
+                foto_url = salva_img_cloud(BytesIO(st.session_state[f"{ai_state_key}_bytes"]), folder)
+
             final_cat   = new_cat.strip().title() if new_cat.strip() else sel_cat
             final_luogo = new_luogo.strip().title() if new_luogo.strip() else sel_luogo
+            db.add_sede(tenant_id, final_luogo)
             payload = {
-                "nome":nome, "azienda":azienda, "annata":annata, "vitigno":vitigno,
-                "gradi":gradi, "prezzo":prezzo, "qta":qta,
-                "formato":calcola_formato(fmt_in), "provenienza":prov,
-                "luogo":final_luogo, "collocazione":collocazione,
+                "nome":nome.strip(), "azienda":azienda.strip(), "annata":annata.strip(), "vitigno":vitigno.strip(),
+                "gradi":gradi.strip(), "prezzo":prezzo, "prezzo_vendita":prezzo_vendita,
+                "qta":qta, "soglia_minima":soglia_minima,
+                "formato":calcola_formato(fmt_in), "provenienza":prov.strip(),
+                "luogo":final_luogo, "collocazione":collocazione.strip(),
                 "note":note, "foto_url":foto_url,
                 "tipo_cat":final_cat,
                 "giudizio":v.get("giudizio",""), "cat_origine":v.get("cat_origine",""),
+                "beva_da": beva_da if beva_da >= 1900 else None,
+                "beva_a": beva_a if beva_a >= 1900 else None,
+                "temperatura_servizio": temp_serv.strip(),
+                "abbinamenti": abbinamenti.strip(),
             }
             if tipo == "vini":
                 payload.update({"tipo_vino":tipo_vino, "zucchero":zucchero})
             if is_edit:
-                db.update_vino(v["id"], tenant_id, payload) if tipo=="vini" else db.update_mignon(v["id"], tenant_id, payload)
+                old_q = to_int(vino_esistente.get("qta", 0)) if vino_esistente else 0
+                res = db.update_vino(v["id"], tenant_id, payload) if tipo=="vini" else db.update_mignon(v["id"], tenant_id, payload)
+                delta = int(qta) - old_q
+                if delta != 0:
+                    db.log_movimento(
+                        tenant_id, v["id"], nome.strip(),
+                        "carico" if delta > 0 else "scarico", delta, int(qta),
+                        prezzo, "Modifica scheda", _current_actor_email()
+                    )
             else:
-                db.insert_vino(tenant_id, payload) if tipo=="vini" else db.insert_mignon(tenant_id, payload)
-            db.get_vini.clear()
-            db.get_mignon.clear()
+                res = db.insert_vino(tenant_id, payload) if tipo=="vini" else db.insert_mignon(tenant_id, payload)
+                if int(qta) > 0:
+                    db.log_movimento(
+                        tenant_id, res.get("id"), nome.strip(), "nuovo", int(qta), int(qta),
+                        prezzo, f"Nuovo inserimento ({final_luogo})", _current_actor_email()
+                    )
+                st.session_state.pop(ai_state_key, None)
+                st.session_state.pop(f"{ai_state_key}_bytes", None)
+            _clear_data_caches()
             return True
     return False
 
@@ -1614,14 +1592,23 @@ def page_admin_dashboard(tenant):
 
     c1,c2,c3,c4 = st.columns(4)
     c1.metric("🍷 Bottiglie", f"{tv:,}")
-    c2.metric("💶 Valore Cantina", f"€ {vv:,.0f}")
+    if _is_titolare():
+        c2.metric("💶 Valore Cantina", f"€ {vv:,.0f}")
+    else:
+        c2.metric("🍾 Etichette Attive", len([v for v in vini if to_int(v.get("qta",0)) > 0 and v.get("tipo_cat") != "Provati"]))
     c3.metric("🥃 Mignon", f"{tm:,}")
-    c4.metric("💶 Valore Mignon", f"€ {vm:,.0f}")
+    if _is_titolare():
+        c4.metric("💶 Valore Mignon", f"€ {vm:,.0f}")
+    else:
+        c4.metric("📍 Sedi", len(db.get_sedi(tid)))
+
+    # ── Alert Sotto-Scorta e Finestra di Maturazione ──────────────────
+    analytics.render_dashboard_alerts(vini, ACCENT)
 
     st.markdown("---")
 
     # ── Sedi ──────────────────────────────────────────────────────────
-    sedi = sorted(set(v.get("luogo","") for v in vini if v.get("luogo") and v.get("luogo") != "None"))
+    sedi = db.get_sedi(tid)
 
 
     if sedi:
@@ -1632,12 +1619,13 @@ def page_admin_dashboard(tenant):
                   and v.get("tipo_cat")!="Provati"
                   and to_int(v.get("qta",0)) > 0]
             bt, val = calcola_totali(vs)
+            val_html = f'<div style="font-size:0.78em;color:{ACCENT};margin-top:4px;">€ {val:,.0f}</div>' if _is_titolare() else ''
             with cols[i % 6]:
                 st.markdown(f"""
                 <div class="stat-box">
                     <div class="val">{bt}</div>
-                    <div class="lbl">📍 {sede}</div>
-                    <div style="font-size:0.78em;color:{ACCENT};margin-top:4px;">€ {val:,.0f}</div>
+                    <div class="lbl">📍 {_html.escape(str(sede))}</div>
+                    {val_html}
                 </div>
                 """, unsafe_allow_html=True)
 
@@ -1649,29 +1637,29 @@ def page_admin_dashboard(tenant):
     if terminate:
         with st.expander(f"🍾 Bottiglie Terminate ({len(terminate)})", expanded=False):
             for v in sorted(terminate, key=lambda x: x.get("nome","")):
-                vid = str(v.get("id",""))[:8]
-                sede_orig = v.get("luogo", "—")
+                vid = _html.escape(str(v.get("id",""))[:8])
+                sede_orig = _html.escape(str(v.get("luogo", "—")))
                 st.markdown(f"""<div style="padding:6px 10px;border-bottom:1px solid #1e1e1e;
                     font-size:0.88em;display:flex;justify-content:space-between;">
                     <span><code style="color:#888;">{vid}</code> &nbsp;
-                    <b>{v.get('nome','')}</b>
-                    <span style="color:{TEXT_MUTED};"> · {v.get('azienda','')}</span></span>
+                    <b>{_html.escape(str(v.get('nome','')))}</b>
+                    <span style="color:{TEXT_MUTED};"> · {_html.escape(str(v.get('azienda','')))}</span></span>
                     <span style="color:{TEXT_MUTED};font-size:0.85em;">ex: {sede_orig}</span>
                 </div>""", unsafe_allow_html=True)
 
 
     st.markdown("---")
 
-    # ── PDF Downloads ──
+    # ── PDF & Excel Downloads ──
     giacenza = [v for v in vini if to_int(v.get("qta",0))>0 and v.get("tipo_cat")!="Provati"]
     nome_f   = tenant.get("nome","cantina").lower().replace(" ","_")
 
-    pc1, pc2, pc3 = st.columns(3)
+    pc1, pc2, pc3, pc4 = st.columns(4)
     with pc1:
         if giacenza:
             try:
                 _b = genera_pdf_lista(giacenza, f"Giacenza - {tenant['nome']}")
-                st.download_button("Scarica Lista PDF", data=_b,
+                st.download_button("📄 Lista PDF", data=_b,
                                    file_name="cantina.pdf", mime="application/pdf",
                                    use_container_width=True, key="dl_lista")
             except Exception as _e:
@@ -1686,7 +1674,7 @@ def page_admin_dashboard(tenant):
             if vini_sede:
                 try:
                     _b2 = genera_pdf_lista(vini_sede, f"Lista - {sede_sel} ({tenant['nome']})")
-                    st.download_button(f"Divisa {sede_sel}", data=_b2,
+                    st.download_button(f"📄 Divisa {sede_sel}", data=_b2,
                                        file_name=f"divisa_{sede_sel.lower().replace(' ','_')}.pdf",
                                        mime="application/pdf",
                                        use_container_width=True, key="dl_divisa")
@@ -1696,13 +1684,25 @@ def page_admin_dashboard(tenant):
         if giacenza:
             try:
                 _b3 = genera_pdf_catalogo(giacenza, tenant.get("nome","Cantina"))
-                st.download_button("Catalogo PDF", data=_b3,
+                st.download_button("📖 Catalogo PDF", data=_b3,
                                    file_name=f"catalogo_{nome_f}.pdf",
                                    mime="application/pdf",
                                    use_container_width=True, type="primary",
                                    key="dl_cat")
             except Exception as _e:
                 st.warning(f"⚠️ PDF non disponibile: {_e}")
+    with pc4:
+        try:
+            _xlsx = excel_io.export_cantina_excel(
+                vini, mignon, db.get_movimenti(tid, limit=500),
+                include_costi=_is_titolare(),
+            )
+            st.download_button("📊 Export Excel", data=_xlsx,
+                               file_name=f"cantina_{nome_f}.xlsx",
+                               mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                               use_container_width=True, key="dl_excel")
+        except Exception as _e:
+            st.warning(f"⚠️ Excel non disponibile: {_e}")
     st.markdown("---")
 
     # ── STAMPA ETICHETTE CON INTERVALLO ───────────────────────────────
@@ -1938,7 +1938,19 @@ def grid_vini(tenant, tipo="vini"):
 
             vid_short = str(v.get('id',''))[:8]
             _prezzo = to_float(v.get('prezzo', 0))
+            _prezzo_v = to_float(v.get('prezzo_vendita', 0))
+            _soglia = to_int(v.get('soglia_minima', 0))
+            _mat_lbl, _ = analytics.stato_maturazione(v.get("beva_da"), v.get("beva_a"))
             _qta_color = '#C9A84C' if q > 3 else ('#f59e0b' if q > 0 else '#ef4444')
+            _price_line = (
+                f'<div style="font-size:1.2em;font-weight:700;color:{ACCENT};">&#8364; {_prezzo:,.2f}'
+                + (f' <span style="font-size:0.65em;color:#888;font-weight:400;">(carta: € {_prezzo_v:,.2f})</span>' if _prezzo_v > 0 else '')
+                + '</div>'
+            ) if _is_titolare() else (
+                f'<div style="font-size:1.1em;font-weight:700;color:{ACCENT};">Carta: &#8364; {_prezzo_v:,.2f}</div>' if _prezzo_v > 0 else ''
+            )
+            _soglia_html = (f' <span style="color:#f59e0b;font-size:0.78em;font-weight:600;">⚠️ sotto scorta</span>' if (_soglia > 0 and q <= _soglia) else '')
+            _mat_html = (f'<div style="font-size:0.74em;color:#bbb;margin-top:3px;">{_html.escape(_mat_lbl)}</div>' if _mat_lbl else '')
             _loc_html = (f'<div style="font-size:0.78em;color:{TEXT_MUTED};">&#128205; {_loc}'
                          + (f' &middot; {_cll}' if _cll else '') + '</div>') if _loc else ''
             _giud_html = (f'<div style="font-size:0.78em;color:#d97706;margin-top:4px;font-style:italic;">🍷 {_giud}…</div>'
@@ -1946,12 +1958,13 @@ def grid_vini(tenant, tipo="vini"):
             st.markdown(f"""
             <div style="padding:10px 12px;">
                 <div style="font-size:0.7em;color:#888;font-family:monospace;margin-bottom:4px;">ID: {vid_short}</div>
-                <div style="font-size:1.2em;font-weight:700;color:{ACCENT};">&#8364; {_prezzo:,.2f}</div>
+                {_price_line}
                 <div style="color:{TEXT_MUTED};font-size:0.8em;">{_az} &middot; {_ann}</div>
                 <div style="margin-top:6px;font-size:0.82em;">
                     🍾 {_fmt} &nbsp;|&nbsp;
-                    📦 Qta: <b style="color:{_qta_color};">{q}</b>
+                    📦 Qta: <b style="color:{_qta_color};">{q}</b>{_soglia_html}
                 </div>
+                {_mat_html}
                 {_loc_html}
                 {_giud_html}
             </div>
@@ -1961,25 +1974,31 @@ def grid_vini(tenant, tipo="vini"):
             # Azioni
             a1,a2,a3,a4,a5,a6 = st.columns(6)
             if a1.button("−", key=f"m_{tipo}_{v['id']}", help="Decrementa"):
+                nuova_q = max(0, q - 1)
                 if tipo == "vini":
-                    db.update_vino(v["id"], tid, {"qta": max(0, q-1)})
+                    db.update_vino(v["id"], tid, {"qta": nuova_q})
                 else:
-                    db.update_mignon(v["id"], tid, {"qta": max(0, q-1)})
-                db.get_vini.clear(); db.get_mignon.clear(); st.rerun()
+                    db.update_mignon(v["id"], tid, {"qta": nuova_q})
+                if q > 0:
+                    db.log_movimento(tid, v["id"], v.get("nome",""), "scarico", -1, nuova_q, _prezzo, "Scarico rapido (-)", _current_actor_email())
+                _clear_data_caches(); st.rerun()
             if a2.button("+", key=f"p_{tipo}_{v['id']}", help="Incrementa"):
+                nuova_q = q + 1
                 if tipo == "vini":
-                    db.update_vino(v["id"], tid, {"qta": q+1})
+                    db.update_vino(v["id"], tid, {"qta": nuova_q})
                 else:
-                    db.update_mignon(v["id"], tid, {"qta": q+1})
-                db.get_vini.clear(); db.get_mignon.clear(); st.rerun()
+                    db.update_mignon(v["id"], tid, {"qta": nuova_q})
+                db.log_movimento(tid, v["id"], v.get("nome",""), "carico", +1, nuova_q, _prezzo, "Carico rapido (+)", _current_actor_email())
+                _clear_data_caches(); st.rerun()
             if a3.button("✏️", key=f"e_{tipo}_{v['id']}", help="Modifica"):
                 st.session_state.id_modifica = v["id"]; st.rerun()
             if a4.button("📖", key=f"s_{tipo}_{v['id']}", help="Scheda"):
                 dialog_scheda(v)
             if a5.button("🍷", key=f"sta_{tipo}_{v['id']}", help="Stappa") and tipo=="vini":
                 dialog_stappa(v, tid, tipo)
-            if a6.button("🗑️", key=f"del_{tipo}_{v['id']}", help="Elimina"):
-                dialog_delete(v, tipo)
+            if _is_titolare():
+                if a6.button("🗑️", key=f"del_{tipo}_{v['id']}", help="Elimina"):
+                    dialog_delete(v, tipo)
 
 def page_admin_portale(tenant):
     tid = tenant["id"]
@@ -2091,18 +2110,13 @@ def page_admin_settings(tenant):
 
     st.markdown("---")
 
-    # ── GESTIONE SEDI ─────────────────────────────────────────────────
+    # ── GESTIONE SEDI (tabella reale) ─────────────────────────────────
     st.markdown(f"<h3 style='color:{ACCENT};'>📍 Gestione Sedi</h3>", unsafe_allow_html=True)
 
     vini = db.get_vini(tid)
     mignon = db.get_mignon(tid)
-    tutti = vini + mignon
-
-    # Raccogli tutte le sedi
-    sedi_set = sorted(set(
-        v.get("luogo", "") for v in tutti
-        if v.get("luogo") and v.get("luogo") != "None"
-    ))
+    tutti = [x for x in (vini + mignon) if not str(x.get("nome", "")).startswith("[Sede:")]
+    sedi_set = db.get_sedi(tid)
 
     if sedi_set:
         for sede in sedi_set:
@@ -2111,9 +2125,9 @@ def page_admin_settings(tenant):
             with sc1:
                 st.markdown(f"""<div style="padding:8px 12px;background:#1a1a1a;border:1px solid #2a2a2a;
                     border-radius:8px;margin-bottom:4px;">
-                    <span style="font-weight:600;color:#F0EDE8;">📍 {sede}</span>
+                    <span style="font-weight:600;color:#F0EDE8;">📍 {_html.escape(str(sede))}</span>
                     <span style="color:{TEXT_MUTED};font-size:0.8em;margin-left:8px;">
-                    ({n_vini} bottigli{"a" if n_vini==1 else "e"})</span>
+                    ({n_vini} etichett{"a" if n_vini==1 else "e"})</span>
                 </div>""", unsafe_allow_html=True)
             with sc2:
                 if st.button("✏️ Rinomina", key=f"ren_{sede}", use_container_width=True):
@@ -2121,14 +2135,14 @@ def page_admin_settings(tenant):
             with sc3:
                 if n_vini == 0:
                     if st.button("🗑️ Elimina", key=f"del_{sede}", use_container_width=True):
-                        # Nessun vino — elimina (non serve azione DB, la sede esiste solo come valore)
-                        st.success(f"Sede '{sede}' rimossa (era già vuota).")
+                        db.delete_sede(tid, sede)
+                        _clear_data_caches()
+                        st.success(f"Sede '{sede}' eliminata.")
                         st.rerun()
                 else:
                     st.button("🗑️ Elimina", key=f"del_{sede}", use_container_width=True,
-                              disabled=True, help=f"Non puoi eliminare: {n_vini} bottiglie assegnate")
+                              disabled=True, help=f"Non puoi eliminare: {n_vini} etichette assegnate")
 
-        # Dialog rinomina
         if st.session_state.get("sede_rinomina"):
             old_name = st.session_state.sede_rinomina
             st.markdown(f"**Rinomina sede:** `{old_name}`")
@@ -2136,18 +2150,10 @@ def page_admin_settings(tenant):
                 new_name = st.text_input("Nuovo nome sede", value=old_name)
                 if st.form_submit_button("💾 Salva nuovo nome", type="primary"):
                     if new_name and new_name.strip() and new_name.strip() != old_name:
-                        new_name = new_name.strip()
-                        count = 0
-                        for v in vini:
-                            if v.get("luogo") == old_name:
-                                db.update_vino(v["id"], tid, {"luogo": new_name})
-                                count += 1
-                        for v in mignon:
-                            if v.get("luogo") == old_name:
-                                db.update_mignon(v["id"], tid, {"luogo": new_name})
-                                count += 1
+                        count = db.rename_sede(tid, old_name, new_name.strip())
+                        _clear_data_caches()
                         st.session_state.sede_rinomina = None
-                        st.success(f"✅ Sede rinominata: '{old_name}' → '{new_name}' ({count} bottiglie aggiornate)")
+                        st.success(f"✅ Sede rinominata: '{old_name}' → '{new_name.strip()}' ({count} bottiglie aggiornate)")
                         st.rerun()
                     else:
                         st.warning("Inserisci un nome diverso.")
@@ -2157,8 +2163,6 @@ def page_admin_settings(tenant):
     else:
         st.info("Nessuna sede configurata. Aggiungi la prima!")
 
-    # Aggiungi nuova sede
-    st.markdown("---")
     with st.form("form_nuova_sede"):
         st.markdown("**➕ Aggiungi nuova sede**")
         nuova_sede = st.text_input("Nome nuova sede", placeholder="es. Cantina, Frigo, Soggiorno...")
@@ -2168,18 +2172,111 @@ def page_admin_settings(tenant):
                 if nuova_sede in sedi_set:
                     st.warning(f"La sede '{nuova_sede}' esiste già.")
                 else:
-                    # Crea un vino "segnaposto" con qta=0 per registrare la sede
-                    db.insert_vino(tid, {
-                        "nome": f"[Sede: {nuova_sede}]",
-                        "luogo": nuova_sede,
-                        "qta": 0,
-                        "tipo_cat": "Altro",
-                        "prezzo": 0
-                    })
-                    st.success(f"✅ Sede '{nuova_sede}' creata! Puoi assegnarle i vini.")
+                    db.add_sede(tid, nuova_sede)
+                    _clear_data_caches()
+                    st.success(f"✅ Sede '{nuova_sede}' creata!")
                     st.rerun()
             else:
                 st.warning("Inserisci un nome per la sede.")
+
+    st.markdown("---")
+
+    # ── IMPORT / EXPORT EXCEL & CSV ───────────────────────────────────
+    st.markdown(f"<h3 style='color:{ACCENT};'>📥 Import / Export Excel & CSV</h3>", unsafe_allow_html=True)
+    ic1, ic2 = st.columns(2)
+    with ic1:
+        st.download_button(
+            "📄 Scarica Template Excel (.xlsx)",
+            data=excel_io.export_template_excel(),
+            file_name="template_import_cantinapro.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            use_container_width=True,
+        )
+    with ic2:
+        st.download_button(
+            "📊 Esporta Tutta la Cantina (.xlsx)",
+            data=excel_io.export_cantina_excel(vini, mignon, db.get_movimenti(tid, limit=1000), include_costi=True),
+            file_name=f"backup_{tenant.get('nome','cantina').lower().replace(' ','_')}.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            use_container_width=True,
+        )
+
+    up_excel = st.file_uploader("Carica un file Excel (.xlsx) o CSV (.csv) per importare bottiglie in blocco", type=["xlsx", "csv"], key="import_excel_file")
+    if up_excel:
+        parsed_rows, err_imp = excel_io.parse_import_file(up_excel)
+        if err_imp:
+            st.error(err_imp)
+        else:
+            st.success(f"✅ Trovate **{len(parsed_rows)} etichette** pronte per l'importazione.")
+            st.dataframe(parsed_rows[:10], use_container_width=True)
+            if len(parsed_rows) > 10:
+                st.caption(f"Mostrate le prime 10 di {len(parsed_rows)} righe.")
+            if st.button(f"🚀 Importa {len(parsed_rows)} etichette ora", type="primary"):
+                lim = stripe_billing.get_plan_limits(tenant.get("piano", "base"))
+                attuali = db.count_etichette_attive(tid)
+                spazio = max(0, lim["max_etichette"] - attuali)
+                da_importare = parsed_rows[:spazio]
+                for item in da_importare:
+                    if item.get("luogo"):
+                        db.add_sede(tid, item["luogo"])
+                    ins = db.insert_vino(tid, item)
+                    if to_int(item.get("qta", 0)) > 0:
+                        db.log_movimento(
+                            tid, ins.get("id"), item["nome"], "import",
+                            to_int(item["qta"]), to_int(item["qta"]),
+                            to_float(item.get("prezzo", 0)), "Importazione Excel/CSV",
+                            _current_actor_email(),
+                        )
+                _clear_data_caches()
+                if len(da_importare) < len(parsed_rows):
+                    st.warning(f"Importate {len(da_importare)} di {len(parsed_rows)} etichette (raggiunto limite del piano {lim['label']}).")
+                else:
+                    st.success(f"🎉 Importate {len(da_importare)} etichette con successo!")
+                st.rerun()
+
+    st.markdown("---")
+
+    # ── GESTIONE TEAM / STAFF (Multi-Utente) ──────────────────────────
+    st.markdown(f"<h3 style='color:{ACCENT};'>👥 Team & Collaboratori</h3>", unsafe_allow_html=True)
+    st.caption("Aggiungi sommelier o collaboratori: potranno cercare, stappare e aggiornare le giacenze senza vedere i prezzi di acquisto o modificare le impostazioni.")
+
+    staff_list = db.get_staff(tid)
+    lim_staff = stripe_billing.get_plan_limits(tenant.get("piano", "base"))["max_staff"]
+    st.caption(f"Utenti staff attivi: **{len(staff_list)} / {lim_staff}**")
+
+    for stf in staff_list:
+        c1, c2, c3 = st.columns([3, 1, 1])
+        ruolo_badge = "👑 Titolare" if stf["ruolo_interno"] == "titolare" else "🍷 Sommelier"
+        stato_dot = "🟢" if stf["attivo"] else "🔴"
+        c1.markdown(f"{stato_dot} **{stf['nome']}** — `{stf['email']}` · *{ruolo_badge}*")
+        if c2.button("Disattiva" if stf["attivo"] else "Attiva", key=f"tog_stf_{stf['id']}", use_container_width=True):
+            db.toggle_staff(stf["id"], tid, not stf["attivo"])
+            st.rerun()
+        if c3.button("🗑️ Rimuovi", key=f"del_stf_{stf['id']}", use_container_width=True):
+            db.delete_staff(stf["id"], tid)
+            st.rerun()
+
+    if len(staff_list) < lim_staff:
+        with st.form("form_nuovo_staff"):
+            st.markdown("**➕ Aggiungi collaboratore**")
+            sc1, sc2 = st.columns(2)
+            s_nome = sc1.text_input("Nome *")
+            s_email = sc2.text_input("Email *")
+            sc3, sc4 = st.columns(2)
+            s_pwd = sc3.text_input("Password iniziale *", type="password", placeholder="Min. 8 caratteri")
+            s_ruolo = sc4.selectbox("Ruolo", ["sommelier", "titolare"], format_func=lambda r: "🍷 Sommelier / Staff" if r == "sommelier" else "👑 Co-Titolare")
+            if st.form_submit_button("➕ Crea utente staff", type="primary"):
+                if not s_nome.strip() or not re.match(r'^[^@]+@[^@]+\.[^@]+$', s_email.strip()) or len(s_pwd) < 8:
+                    st.error("Compila nome, email valida e password di almeno 8 caratteri.")
+                else:
+                    created = db.create_staff(tid, s_nome, s_email, s_pwd, s_ruolo)
+                    if created:
+                        st.success(f"✅ Collaboratore '{s_nome}' creato! Può accedere dalla pagina di login.")
+                        st.rerun()
+                    else:
+                        st.error("⚠️ Email già registrata nel sistema.")
+    else:
+        st.info(f"Hai raggiunto il limite di {lim_staff} collaboratori per il piano attuale. Aggiorna il piano nella sezione **💳 Abbonamento**.")
 
 # ─────────────────────────────────────────────────────────────────────────────
 # ROUTER PRINCIPALE
@@ -2200,27 +2297,38 @@ if ruolo == "superadmin" and st.session_state.tenant_view:
     if page == "dashboard":     page_admin_dashboard(tenant)
     elif page == "vini":        grid_vini(tenant, "vini")
     elif page == "mignon":      grid_vini(tenant, "mignon")
+    elif page == "movimenti":   analytics.render_page_movimenti(tenant, db, mostra_costi=True, accent=ACCENT)
     elif page == "portale":     page_admin_portale(tenant)
     elif page == "statistiche": page_admin_statistiche(tenant)
+    elif page == "abbonamento": stripe_billing.render_page_abbonamento(tenant, db, APP_BASE_URL, ACCENT, PRIMARY)
     elif page == "impostazioni":page_admin_settings(tenant)
+    else:                       page_admin_dashboard(tenant)
 
 elif ruolo == "superadmin":
     sidebar_superadmin()
     page = st.session_state.page
     if page == "dashboard":    page_superadmin_dashboard()
     elif page == "clienti":    page_superadmin_clienti()
+    elif page == "cantina_view":
+        st.session_state.tenant_view = user
+        st.session_state.page = "dashboard"
+        st.rerun()
     elif page == "impostazioni": page_superadmin_settings()
     else: page_superadmin_dashboard()
 
 else:
-    # Admin normale — verifica trial
+    # Admin normale / Staff — verifica trial
     _banner_trial(user)
     sidebar_admin(user)
     page = st.session_state.page
     if page == "dashboard":     page_admin_dashboard(user)
     elif page == "vini":        grid_vini(user, "vini")
     elif page == "mignon":      grid_vini(user, "mignon")
+    elif page == "movimenti":   analytics.render_page_movimenti(user, db, mostra_costi=_is_titolare(), accent=ACCENT)
     elif page == "portale":     page_admin_portale(user)
     elif page == "statistiche": page_admin_statistiche(user)
-    elif page == "impostazioni":page_admin_settings(user)
+    elif page == "abbonamento" and _is_titolare():
+        stripe_billing.render_page_abbonamento(user, db, APP_BASE_URL, ACCENT, PRIMARY)
+    elif page == "impostazioni" and _is_titolare():
+        page_admin_settings(user)
     else: page_admin_dashboard(user)

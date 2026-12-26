@@ -57,6 +57,8 @@ def _get_conn() -> sqlite3.Connection:
     _ensure_storage()
     conn = sqlite3.connect(DB_PATH, check_same_thread=False, timeout=30)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL;")
+    conn.execute("PRAGMA busy_timeout=30000;")
     return conn
 
 
@@ -67,6 +69,12 @@ def _normalize_foto_url(url: str) -> str:
         rel = url.split("/cantina-images/")[1].split("?")[0]
         return f"/app/static/{rel}"
     return url
+
+
+def _ensure_column(conn: sqlite3.Connection, table: str, col: str, col_def: str):
+    existing = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+    if col not in existing:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {col_def}")
 
 
 def _init_db():
@@ -91,7 +99,9 @@ def _init_db():
             reset_token_expires TEXT,
             trial_expires_at TEXT,
             login_attempts INTEGER DEFAULT 0,
-            login_blocked_until TEXT
+            login_blocked_until TEXT,
+            stripe_customer_id TEXT DEFAULT '',
+            stripe_subscription_id TEXT DEFAULT ''
         );
 
         CREATE TABLE IF NOT EXISTS vini (
@@ -115,7 +125,13 @@ def _init_db():
             giudizio TEXT DEFAULT '',
             tipo_cat TEXT DEFAULT '',
             cat_origine TEXT DEFAULT '',
-            created_at TEXT
+            created_at TEXT,
+            soglia_minima INTEGER DEFAULT 0,
+            beva_da INTEGER,
+            beva_a INTEGER,
+            prezzo_vendita REAL DEFAULT 0,
+            temperatura_servizio TEXT DEFAULT '',
+            abbinamenti TEXT DEFAULT ''
         );
 
         CREATE TABLE IF NOT EXISTS mignon (
@@ -142,11 +158,89 @@ def _init_db():
             created_at TEXT
         );
 
+        CREATE TABLE IF NOT EXISTS sedi (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            tenant_id TEXT NOT NULL,
+            nome TEXT NOT NULL,
+            created_at TEXT,
+            UNIQUE(tenant_id, nome)
+        );
+
+        CREATE TABLE IF NOT EXISTS movimenti (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            tenant_id TEXT NOT NULL,
+            vino_id INTEGER,
+            vino_nome TEXT DEFAULT '',
+            tipo TEXT NOT NULL,
+            delta INTEGER NOT NULL,
+            qta_dopo INTEGER DEFAULT 0,
+            prezzo_unit REAL DEFAULT 0,
+            note TEXT DEFAULT '',
+            utente_email TEXT DEFAULT '',
+            created_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS staff_users (
+            id TEXT PRIMARY KEY,
+            tenant_id TEXT NOT NULL,
+            nome TEXT NOT NULL,
+            email TEXT UNIQUE NOT NULL,
+            password_hash TEXT NOT NULL,
+            ruolo_interno TEXT DEFAULT 'sommelier',
+            attivo INTEGER DEFAULT 1,
+            login_attempts INTEGER DEFAULT 0,
+            login_blocked_until TEXT,
+            created_at TEXT
+        );
+
         CREATE INDEX IF NOT EXISTS idx_vini_tenant ON vini(tenant_id);
         CREATE INDEX IF NOT EXISTS idx_mignon_tenant ON mignon(tenant_id);
         CREATE INDEX IF NOT EXISTS idx_tenants_email ON tenants(email);
         CREATE INDEX IF NOT EXISTS idx_tenants_slug ON tenants(portale_slug);
+        CREATE INDEX IF NOT EXISTS idx_sedi_tenant ON sedi(tenant_id);
+        CREATE INDEX IF NOT EXISTS idx_movimenti_tenant ON movimenti(tenant_id, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_staff_tenant ON staff_users(tenant_id);
         """)
+
+        # Migrazioni incrementali sicure per DB esistenti
+        for col, cdef in (
+            ("soglia_minima", "INTEGER DEFAULT 0"),
+            ("beva_da", "INTEGER"),
+            ("beva_a", "INTEGER"),
+            ("prezzo_vendita", "REAL DEFAULT 0"),
+            ("temperatura_servizio", "TEXT DEFAULT ''"),
+            ("abbinamenti", "TEXT DEFAULT ''"),
+        ):
+            _ensure_column(conn, "vini", col, cdef)
+
+        for col, cdef in (
+            ("stripe_customer_id", "TEXT DEFAULT ''"),
+            ("stripe_subscription_id", "TEXT DEFAULT ''"),
+        ):
+            _ensure_column(conn, "tenants", col, cdef)
+
+        # Migra trial_expires_at da note_admin se mancante
+        rows_t = conn.execute(
+            "SELECT id, note_admin, trial_expires_at FROM tenants WHERE (trial_expires_at IS NULL OR trial_expires_at = '') AND note_admin LIKE '%TRIAL_UNTIL:%'"
+        ).fetchall()
+        for rt in rows_t:
+            note = rt["note_admin"] or ""
+            scad = next((p.split(":", 1)[1].strip() for p in note.split("|") if p.startswith("TRIAL_UNTIL:")), None)
+            if scad:
+                conn.execute("UPDATE tenants SET trial_expires_at = ? WHERE id = ?", (scad, rt["id"]))
+
+        # Popola tabella sedi dai luoghi esistenti (vini + mignon)
+        now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        for tbl in ("vini", "mignon"):
+            loc_rows = conn.execute(
+                f"SELECT DISTINCT tenant_id, luogo FROM {tbl} WHERE luogo IS NOT NULL AND trim(luogo) != '' AND luogo != 'None'"
+            ).fetchall()
+            for lr in loc_rows:
+                conn.execute(
+                    "INSERT OR IGNORE INTO sedi (tenant_id, nome, created_at) VALUES (?, ?, ?)",
+                    (lr["tenant_id"], lr["luogo"].strip(), now_iso)
+                )
+        conn.commit()
 
         # Se il DB è vuoto e abbiamo supabase_backup.json, importa automaticamente
         cur = conn.execute("SELECT COUNT(*) FROM tenants")
@@ -223,10 +317,13 @@ def _row_to_vino(r: sqlite3.Row | None) -> dict:
 
 class _LocalBucket:
     def remove(self, paths: list[str]):
+        base_real = os.path.realpath(IMAGES_DIR)
         for p in paths:
             rel = p.lstrip("/").replace("/", os.sep)
-            full = os.path.join(IMAGES_DIR, rel)
-            if os.path.exists(full):
+            full = os.path.realpath(os.path.join(IMAGES_DIR, rel))
+            if os.path.commonpath([base_real, full]) != base_real:
+                continue
+            if os.path.exists(full) and os.path.isfile(full):
                 try:
                     os.remove(full)
                 except Exception:
@@ -266,51 +363,103 @@ def _verify_password(password: str, stored_hash: str) -> bool:
 
 def verify_login(email: str, password: str):
     with _get_conn() as conn:
+        now_utc = datetime.datetime.now(datetime.timezone.utc).isoformat()
         row = conn.execute(
             "SELECT * FROM tenants WHERE lower(email) = lower(?) AND attivo = 1",
             (email.strip(),)
         ).fetchone()
-        if not row:
-            return None
-        tenant = _row_to_tenant(row)
-        tid = tenant["id"]
-        now_utc = datetime.datetime.now(datetime.timezone.utc).isoformat()
 
-        blocked_until = tenant.get("login_blocked_until")
+        if row:
+            tenant = _row_to_tenant(row)
+            tid = tenant["id"]
+            blocked_until = tenant.get("login_blocked_until")
+            if blocked_until and blocked_until > now_utc:
+                return "__blocked__"
+
+            if not _verify_password(password, tenant.get("password_hash", "")):
+                attempts = (tenant.get("login_attempts") or 0) + 1
+                if attempts >= 5:
+                    bl = (datetime.datetime.now(datetime.timezone.utc)
+                          + datetime.timedelta(minutes=5)).isoformat()
+                    conn.execute(
+                        "UPDATE tenants SET login_attempts = 0, login_blocked_until = ? WHERE id = ?",
+                        (bl, tid)
+                    )
+                else:
+                    conn.execute(
+                        "UPDATE tenants SET login_attempts = ? WHERE id = ?",
+                        (attempts, tid)
+                    )
+                conn.commit()
+                return None
+
+            stored = tenant.get("password_hash", "")
+            if not stored.startswith(("$2b$", "$2a$", "$2y$")):
+                new_hash = hash_password(password)
+                conn.execute(
+                    "UPDATE tenants SET login_attempts = 0, login_blocked_until = NULL, password_hash = ? WHERE id = ?",
+                    (new_hash, tid)
+                )
+                tenant["password_hash"] = new_hash
+            else:
+                conn.execute(
+                    "UPDATE tenants SET login_attempts = 0, login_blocked_until = NULL WHERE id = ?",
+                    (tid,)
+                )
+            conn.commit()
+            tenant["ruolo_interno"] = "titolare"
+            tenant["utente_nome"] = tenant.get("nome", "")
+            tenant["utente_email"] = tenant.get("email", "")
+            return tenant
+
+        # Fallback: verifica su staff_users (collaboratori / sommelier di una cantina)
+        srow = conn.execute(
+            "SELECT * FROM staff_users WHERE lower(email) = lower(?) AND attivo = 1",
+            (email.strip(),)
+        ).fetchone()
+        if not srow:
+            return None
+        staff = dict(srow)
+        sid = staff["id"]
+        blocked_until = staff.get("login_blocked_until")
         if blocked_until and blocked_until > now_utc:
             return "__blocked__"
 
-        if not _verify_password(password, tenant.get("password_hash", "")):
-            attempts = (tenant.get("login_attempts") or 0) + 1
+        if not _verify_password(password, staff.get("password_hash", "")):
+            attempts = (staff.get("login_attempts") or 0) + 1
             if attempts >= 5:
                 bl = (datetime.datetime.now(datetime.timezone.utc)
                       + datetime.timedelta(minutes=5)).isoformat()
                 conn.execute(
-                    "UPDATE tenants SET login_attempts = 0, login_blocked_until = ? WHERE id = ?",
-                    (bl, tid)
+                    "UPDATE staff_users SET login_attempts = 0, login_blocked_until = ? WHERE id = ?",
+                    (bl, sid)
                 )
             else:
                 conn.execute(
-                    "UPDATE tenants SET login_attempts = ? WHERE id = ?",
-                    (attempts, tid)
+                    "UPDATE staff_users SET login_attempts = ? WHERE id = ?",
+                    (attempts, sid)
                 )
             conn.commit()
             return None
 
-        stored = tenant.get("password_hash", "")
-        if not stored.startswith(("$2b$", "$2a$", "$2y$")):
-            new_hash = hash_password(password)
-            conn.execute(
-                "UPDATE tenants SET login_attempts = 0, login_blocked_until = NULL, password_hash = ? WHERE id = ?",
-                (new_hash, tid)
-            )
-            tenant["password_hash"] = new_hash
-        else:
-            conn.execute(
-                "UPDATE tenants SET login_attempts = 0, login_blocked_until = NULL WHERE id = ?",
-                (tid,)
-            )
+        conn.execute(
+            "UPDATE staff_users SET login_attempts = 0, login_blocked_until = NULL WHERE id = ?",
+            (sid,)
+        )
         conn.commit()
+
+        trow = conn.execute(
+            "SELECT * FROM tenants WHERE id = ? AND attivo = 1",
+            (staff["tenant_id"],)
+        ).fetchone()
+        if not trow:
+            return None
+        tenant = _row_to_tenant(trow)
+        tenant["ruolo"] = "admin"
+        tenant["ruolo_interno"] = staff.get("ruolo_interno", "sommelier")
+        tenant["utente_nome"] = staff.get("nome", "")
+        tenant["utente_email"] = staff.get("email", "")
+        tenant["staff_id"] = sid
         return tenant
 
 
@@ -351,7 +500,10 @@ def update_password_by_token(token: str, new_password: str) -> bool:
         return False
     with _get_conn() as conn:
         conn.execute(
-            "UPDATE tenants SET password_hash = ?, reset_token = NULL, reset_token_expires = NULL WHERE id = ?",
+            """UPDATE tenants
+               SET password_hash = ?, reset_token = NULL, reset_token_expires = NULL,
+                   login_attempts = 0, login_blocked_until = NULL
+               WHERE id = ?""",
             (hash_password(new_password), tenant["id"])
         )
         conn.commit()
@@ -381,6 +533,14 @@ def get_tenant(tenant_id: str) -> dict:
         return _row_to_tenant(row)
 
 
+TENANTS_COLS = {
+    "nome", "email", "password_hash", "ruolo", "attivo", "piano",
+    "portale_attivo", "portale_slug", "logo_url", "telefono", "note_admin",
+    "sito_web", "trial_expires_at", "login_attempts", "login_blocked_until",
+    "stripe_customer_id", "stripe_subscription_id"
+}
+
+
 def create_tenant(data: dict) -> dict:
     import uuid as _uuid
     payload = dict(data)
@@ -388,31 +548,34 @@ def create_tenant(data: dict) -> dict:
         payload["password_hash"] = hash_password(payload.pop("password"))
     tid = payload.get("id") or str(_uuid.uuid4())
     now = payload.get("created_at") or datetime.datetime.now(datetime.timezone.utc).isoformat()
-    with _get_conn() as conn:
-        conn.execute("""
-            INSERT INTO tenants (
-                id, nome, email, password_hash, ruolo, attivo, piano,
-                portale_attivo, portale_slug, logo_url, telefono, note_admin,
-                created_at, sito_web, trial_expires_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (
-            tid,
-            payload.get("nome", ""),
-            payload.get("email", "").strip().lower(),
-            payload.get("password_hash", ""),
-            payload.get("ruolo", "admin"),
-            1 if payload.get("attivo", True) else 0,
-            payload.get("piano", "base"),
-            1 if payload.get("portale_attivo", False) else 0,
-            payload.get("portale_slug"),
-            payload.get("logo_url", ""),
-            payload.get("telefono", ""),
-            payload.get("note_admin", ""),
-            now,
-            payload.get("sito_web", ""),
-            payload.get("trial_expires_at"),
-        ))
-        conn.commit()
+    try:
+        with _get_conn() as conn:
+            conn.execute("""
+                INSERT INTO tenants (
+                    id, nome, email, password_hash, ruolo, attivo, piano,
+                    portale_attivo, portale_slug, logo_url, telefono, note_admin,
+                    created_at, sito_web, trial_expires_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                tid,
+                payload.get("nome", ""),
+                payload.get("email", "").strip().lower(),
+                payload.get("password_hash", ""),
+                payload.get("ruolo", "admin"),
+                1 if payload.get("attivo", True) else 0,
+                payload.get("piano", "base"),
+                1 if payload.get("portale_attivo", False) else 0,
+                payload.get("portale_slug"),
+                payload.get("logo_url", ""),
+                payload.get("telefono", ""),
+                payload.get("note_admin", ""),
+                now,
+                payload.get("sito_web", ""),
+                payload.get("trial_expires_at"),
+            ))
+            conn.commit()
+    except sqlite3.IntegrityError:
+        return {}
     return get_tenant(tid)
 
 
@@ -426,6 +589,7 @@ def update_tenant(tenant_id: str, data: dict) -> dict:
         payload["attivo"] = 1 if payload["attivo"] else 0
     if "portale_attivo" in payload:
         payload["portale_attivo"] = 1 if payload["portale_attivo"] else 0
+    payload = {k: v for k, v in payload.items() if k in TENANTS_COLS}
     if not payload:
         return get_tenant(tenant_id)
     cols = ", ".join(f"{k} = ?" for k in payload.keys())
@@ -489,7 +653,8 @@ def get_vini_portale(tenant_id: str) -> list[dict]:
 VINI_COLS = {
     "tenant_id", "nome", "azienda", "provenienza", "luogo", "collocazione",
     "annata", "gradi", "formato", "vitigno", "tipo_vino", "zucchero",
-    "prezzo", "qta", "foto_url", "note", "giudizio", "tipo_cat", "cat_origine", "created_at"
+    "prezzo", "qta", "foto_url", "note", "giudizio", "tipo_cat", "cat_origine", "created_at",
+    "soglia_minima", "beva_da", "beva_a", "prezzo_vendita", "temperatura_servizio", "abbinamenti"
 }
 
 MIGNON_COLS = {
@@ -566,12 +731,33 @@ def delete_mignon(record_id: int, tenant_id: str):
 
 def upload_image(file_bytes: bytes, filename: str, folder: str = "vini") -> str:
     _ensure_storage()
-    target_dir = os.path.join(IMAGES_DIR, folder)
+    safe_folder = "mignon" if folder == "mignon" else "vini"
+    safe_name = os.path.basename(filename)
+    target_dir = os.path.join(IMAGES_DIR, safe_folder)
     os.makedirs(target_dir, exist_ok=True)
-    file_path = os.path.join(target_dir, filename)
+    file_path = os.path.realpath(os.path.join(target_dir, safe_name))
+    base_real = os.path.realpath(IMAGES_DIR)
+    if os.path.commonpath([base_real, file_path]) != base_real:
+        raise ValueError("Percorso immagine non valido")
     with open(file_path, "wb") as f:
         f.write(file_bytes)
-    return f"/app/static/{folder}/{filename}"
+    return f"/app/static/{safe_folder}/{safe_name}"
+
+
+def resolve_image_path(foto_url: str) -> str | None:
+    """Risolve un URL /app/static/... o /cantina-images/... nel percorso locale su disco."""
+    if not foto_url:
+        return None
+    if os.path.isfile(foto_url):
+        return foto_url
+    for marker in ("/app/static/", "/cantina-images/"):
+        if marker in foto_url:
+            rel = foto_url.split(marker, 1)[1].split("?", 1)[0].lstrip("/").replace("/", os.sep)
+            base_real = os.path.realpath(IMAGES_DIR)
+            cand = os.path.realpath(os.path.join(IMAGES_DIR, rel))
+            if os.path.commonpath([base_real, cand]) == base_real and os.path.isfile(cand):
+                return cand
+    return None
 
 
 def get_public_url(path: str) -> str:
@@ -593,3 +779,169 @@ def get_stats_globali() -> dict:
             "valore_totale": tot_valore,
             "n_vini_records": len(rows),
         }
+
+
+# ── Sedi (tabella reale) ─────────────────────────────────────────────────────
+
+def get_sedi(tenant_id: str) -> list[str]:
+    with _get_conn() as conn:
+        rows = conn.execute(
+            "SELECT nome FROM sedi WHERE tenant_id = ? ORDER BY nome",
+            (tenant_id,)
+        ).fetchall()
+        sedi = {r["nome"] for r in rows if r["nome"]}
+        # Includi anche eventuali luoghi ancora presenti su vini/mignon
+        for tbl in ("vini", "mignon"):
+            for r in conn.execute(
+                f"SELECT DISTINCT luogo FROM {tbl} WHERE tenant_id = ? AND luogo IS NOT NULL AND trim(luogo) != '' AND luogo != 'None'",
+                (tenant_id,)
+            ).fetchall():
+                sedi.add(r["luogo"].strip())
+        return sorted(sedi)
+
+
+def add_sede(tenant_id: str, nome: str) -> bool:
+    clean = nome.strip()
+    if not clean:
+        return False
+    now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    with _get_conn() as conn:
+        cur = conn.execute(
+            "INSERT OR IGNORE INTO sedi (tenant_id, nome, created_at) VALUES (?, ?, ?)",
+            (tenant_id, clean, now)
+        )
+        conn.commit()
+        return cur.rowcount > 0
+
+
+def rename_sede(tenant_id: str, old_name: str, new_name: str) -> int:
+    clean_new = new_name.strip()
+    if not clean_new or clean_new == old_name:
+        return 0
+    now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    with _get_conn() as conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO sedi (tenant_id, nome, created_at) VALUES (?, ?, ?)",
+            (tenant_id, clean_new, now)
+        )
+        conn.execute("DELETE FROM sedi WHERE tenant_id = ? AND nome = ?", (tenant_id, old_name))
+        c1 = conn.execute(
+            "UPDATE vini SET luogo = ? WHERE tenant_id = ? AND luogo = ?",
+            (clean_new, tenant_id, old_name)
+        ).rowcount
+        c2 = conn.execute(
+            "UPDATE mignon SET luogo = ? WHERE tenant_id = ? AND luogo = ?",
+            (clean_new, tenant_id, old_name)
+        ).rowcount
+        conn.commit()
+        return c1 + c2
+
+
+def delete_sede(tenant_id: str, nome: str) -> bool:
+    with _get_conn() as conn:
+        # Rimuove anche eventuali vecchi segnaposto "[Sede: ...]" con qta=0
+        conn.execute(
+            "DELETE FROM vini WHERE tenant_id = ? AND luogo = ? AND qta = 0 AND nome LIKE '[Sede:%'",
+            (tenant_id, nome)
+        )
+        n_v = conn.execute("SELECT COUNT(*) FROM vini WHERE tenant_id = ? AND luogo = ?", (tenant_id, nome)).fetchone()[0]
+        n_m = conn.execute("SELECT COUNT(*) FROM mignon WHERE tenant_id = ? AND luogo = ?", (tenant_id, nome)).fetchone()[0]
+        if n_v + n_m > 0:
+            return False
+        conn.execute("DELETE FROM sedi WHERE tenant_id = ? AND nome = ?", (tenant_id, nome))
+        conn.commit()
+        return True
+
+
+# ── Movimenti Cantina (storico carichi / scarichi / stappi) ──────────────────
+
+def log_movimento(
+    tenant_id: str,
+    vino_id: int | None,
+    vino_nome: str,
+    tipo: str,
+    delta: int,
+    qta_dopo: int,
+    prezzo_unit: float = 0.0,
+    note: str = "",
+    utente_email: str = "",
+):
+    now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    with _get_conn() as conn:
+        conn.execute("""
+            INSERT INTO movimenti (
+                tenant_id, vino_id, vino_nome, tipo, delta, qta_dopo,
+                prezzo_unit, note, utente_email, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            tenant_id, vino_id, vino_nome, tipo, int(delta), int(qta_dopo),
+            float(prezzo_unit or 0), note or "", utente_email or "", now
+        ))
+        conn.commit()
+
+
+def get_movimenti(tenant_id: str, limit: int = 300) -> list[dict]:
+    with _get_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM movimenti WHERE tenant_id = ? ORDER BY created_at DESC LIMIT ?",
+            (tenant_id, int(limit))
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+# ── Staff / Multi-utente per Cantina ─────────────────────────────────────────
+
+def get_staff(tenant_id: str) -> list[dict]:
+    with _get_conn() as conn:
+        rows = conn.execute(
+            "SELECT id, tenant_id, nome, email, ruolo_interno, attivo, created_at FROM staff_users WHERE tenant_id = ? ORDER BY created_at DESC",
+            (tenant_id,)
+        ).fetchall()
+        res = []
+        for r in rows:
+            d = dict(r)
+            d["attivo"] = bool(d.get("attivo", 1))
+            res.append(d)
+        return res
+
+
+def create_staff(tenant_id: str, nome: str, email: str, password: str, ruolo_interno: str = "sommelier") -> dict:
+    import uuid as _uuid
+    clean_email = email.strip().lower()
+    if email_exists(clean_email):
+        return {}
+    sid = str(_uuid.uuid4())
+    now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    try:
+        with _get_conn() as conn:
+            conn.execute("""
+                INSERT INTO staff_users (id, tenant_id, nome, email, password_hash, ruolo_interno, attivo, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, 1, ?)
+            """, (sid, tenant_id, nome.strip(), clean_email, hash_password(password), ruolo_interno, now))
+            conn.commit()
+    except sqlite3.IntegrityError:
+        return {}
+    return {"id": sid, "nome": nome.strip(), "email": clean_email, "ruolo_interno": ruolo_interno}
+
+
+def toggle_staff(staff_id: str, tenant_id: str, attivo: bool):
+    with _get_conn() as conn:
+        conn.execute(
+            "UPDATE staff_users SET attivo = ? WHERE id = ? AND tenant_id = ?",
+            (1 if attivo else 0, staff_id, tenant_id)
+        )
+        conn.commit()
+
+
+def delete_staff(staff_id: str, tenant_id: str):
+    with _get_conn() as conn:
+        conn.execute("DELETE FROM staff_users WHERE id = ? AND tenant_id = ?", (staff_id, tenant_id))
+        conn.commit()
+
+
+def count_etichette_attive(tenant_id: str) -> int:
+    with _get_conn() as conn:
+        return conn.execute(
+            "SELECT COUNT(*) FROM vini WHERE tenant_id = ? AND tipo_cat != 'Provati' AND nome NOT LIKE '[Sede:%'",
+            (tenant_id,)
+        ).fetchone()[0]

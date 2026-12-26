@@ -1,0 +1,184 @@
+# -*- coding: utf-8 -*-
+"""
+modules/ai_scanner.py — Scansione Etichetta Vino con AI Vision (Gemini / OpenAI)
+Usa solo libreria standard Python (urllib) + Pillow.
+"""
+import os
+import re
+import json
+import base64
+import urllib.request
+import urllib.error
+from io import BytesIO
+from PIL import Image
+import streamlit as st
+
+
+PROMPT_ETICHETTA = """Sei un sommelier esperto. Analizza l'immagine di questa etichetta di vino/distillato e restituisci SOLO un oggetto JSON valido (senza markdown, senza ```json) con questi campi esatti:
+{
+  "nome": "Nome del vino o denominazione principale (es. Barolo DOCG Cannubi)",
+  "azienda": "Nome della cantina / produttore",
+  "annata": "Anno a 4 cifre (es. 2019) oppure stringa vuota se non presente",
+  "vitigno": "Vitigno/i principali (es. Nebbiolo 100%)",
+  "gradi": "Gradazione alcolica solo numero (es. 14.5) oppure stringa vuota",
+  "formato": "Formato in litri solo numero (es. 0.75 o 1.5)",
+  "tipo_cat": "Uno tra: Rossi, Bianchi, Spumanti, Champagne, Frizzanti, Liquori, Birre, Altro",
+  "tipo_vino": "Uno tra: Fermo, Mosso, Frizzante, Metodo Classico, Charmat, Passito",
+  "zucchero": "Uno tra: N.S., Pas Dosé, Extra Brut, Brut, Extra Dry, Dry, Demi Sec, Dolce",
+  "provenienza": "Regione/Nazione (es. Piemonte, Italia)",
+  "temperatura_servizio": "Es. 16-18 °C",
+  "abbinamenti": "2-3 abbinamenti gastronomici brevi separati da virgola",
+  "beva_da": 2024,
+  "beva_a": 2032,
+  "note": "Breve nota degustativa (max 1 frase)"
+}
+Se un campo non è leggibile o determinabile, usa stringa vuota "" (o null per beva_da/beva_a)."""
+
+
+def _get_key(name: str) -> str:
+    val = os.environ.get(name, "")
+    if val:
+        return val
+    try:
+        return st.secrets.get(name, "") or ""
+    except Exception:
+        return ""
+
+
+def ai_disponibile() -> bool:
+    return bool(_get_key("GEMINI_API_KEY") or _get_key("OPENAI_API_KEY"))
+
+
+def _prepare_jpeg_b64(image_bytes: bytes) -> str:
+    img = Image.open(BytesIO(image_bytes)).convert("RGB")
+    img.thumbnail((1024, 1024))
+    buf = BytesIO()
+    img.save(buf, "JPEG", quality=82)
+    return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+def _extract_json(raw_text: str) -> dict:
+    txt = raw_text.strip()
+    if txt.startswith("```"):
+        txt = re.sub(r"^```[a-zA-Z]*\s*", "", txt)
+        txt = re.sub(r"\s*```$", "", txt)
+    start = txt.find("{")
+    end = txt.rfind("}")
+    if start != -1 and end != -1 and end > start:
+        txt = txt[start : end + 1]
+    return json.loads(txt)
+
+
+def _call_gemini(b64_img: str, api_key: str) -> dict:
+    last_err = None
+    for model in ("gemini-2.0-flash", "gemini-2.5-flash"):
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+        payload = {
+            "contents": [
+                {
+                    "parts": [
+                        {"text": PROMPT_ETICHETTA},
+                        {"inline_data": {"mime_type": "image/jpeg", "data": b64_img}},
+                    ]
+                }
+            ],
+            "generationConfig": {
+                "temperature": 0.1,
+                "responseMimeType": "application/json",
+            },
+        }
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=25) as resp:
+                body = json.loads(resp.read().decode("utf-8"))
+            text = body["candidates"][0]["content"]["parts"][0]["text"]
+            return _extract_json(text)
+        except Exception as e:
+            last_err = e
+            continue
+    raise RuntimeError(f"Gemini Vision errore: {last_err}")
+
+
+def _call_openai(b64_img: str, api_key: str) -> dict:
+    url = "https://api.openai.com/v1/chat/completions"
+    payload = {
+        "model": "gpt-4o-mini",
+        "temperature": 0.1,
+        "response_format": {"type": "json_object"},
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": PROMPT_ETICHETTA},
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": f"data:image/jpeg;base64,{b64_img}"},
+                    },
+                ],
+            }
+        ],
+    }
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {api_key}",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=25) as resp:
+        body = json.loads(resp.read().decode("utf-8"))
+    text = body["choices"][0]["message"]["content"]
+    return _extract_json(text)
+
+
+def analizza_etichetta(image_bytes: bytes) -> tuple[dict | None, str | None]:
+    """Analizza una foto etichetta e ritorna (dati_dict, errore_str)."""
+    gemini_key = _get_key("GEMINI_API_KEY")
+    openai_key = _get_key("OPENAI_API_KEY")
+    if not gemini_key and not openai_key:
+        return (
+            None,
+            "Chiave AI non configurata. Imposta la variabile d'ambiente `GEMINI_API_KEY` (o `OPENAI_API_KEY`) su Coolify.",
+        )
+    try:
+        b64_img = _prepare_jpeg_b64(image_bytes)
+        if gemini_key:
+            data = _call_gemini(b64_img, gemini_key)
+        else:
+            data = _call_openai(b64_img, openai_key)
+
+        # Normalizzazione sicura
+        def _clean_int(val):
+            try:
+                v = int(str(val).strip())
+                return v if 1900 <= v <= 2100 else None
+            except Exception:
+                return None
+
+        cleaned = {
+            "nome": str(data.get("nome") or "").strip(),
+            "azienda": str(data.get("azienda") or "").strip(),
+            "annata": str(data.get("annata") or "").strip(),
+            "vitigno": str(data.get("vitigno") or "").strip(),
+            "gradi": str(data.get("gradi") or "").replace("%", "").strip(),
+            "formato": str(data.get("formato") or "0.75").strip(),
+            "tipo_cat": str(data.get("tipo_cat") or "⚠️ DA CATALOGARE").strip(),
+            "tipo_vino": str(data.get("tipo_vino") or "Fermo").strip(),
+            "zucchero": str(data.get("zucchero") or "N.S.").strip(),
+            "provenienza": str(data.get("provenienza") or "").strip(),
+            "temperatura_servizio": str(data.get("temperatura_servizio") or "").strip(),
+            "abbinamenti": str(data.get("abbinamenti") or "").strip(),
+            "beva_da": _clean_int(data.get("beva_da")),
+            "beva_a": _clean_int(data.get("beva_a")),
+            "note": str(data.get("note") or "").strip(),
+        }
+        return cleaned, None
+    except Exception as e:
+        return None, f"Impossibile analizzare l'etichetta: {e}"
