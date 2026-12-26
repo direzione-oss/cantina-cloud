@@ -652,11 +652,13 @@ def _banner_trial(user: dict):
 
 
 NOVITA_PROGRAMMA = [
-    ("📸", "Scatta & Carica a Raffica (AI)", "Carica 10–30 foto di bottiglie dal cellulare in un colpo solo: auto-rotazione EXIF e lettura parallela di tutte le etichette.", "NUOVO"),
+    ("🏷️", "Etichette PDF: ID Fisso & Foto Centrate", "Numerazione etichette fissa e immutabile basata sull'ID univoco del database (non cambia mai eliminando bottiglie) e foto ridimensionate e centrate nel box senza sbordi.", "NUOVO"),
+    ("🌙", "Tema Dark Nativo & Contrasto Ottimizzato", "Tema scuro nativo su tutta l'app con contrasto potenziato su expander, avvisi, grafici e testi in grassetto per la massima leggibilità.", "NUOVO"),
+    ("⚡", "Arricchimento IA in Blocco", "Filtra i vini senza note storiche o dati mancanti e completali con l'IA fino a 10 bottiglie alla volta in un clic.", "NUOVO"),
     ("💬", "Sommelier IA della tua Cantina", "Chat interattiva che analizza i tuoi vini reali, segnala quelli in scadenza, suggerisce abbinamenti e genera liste PDF/WhatsApp.", "NUOVO"),
     ("🏛️", "Storia Online & Prezzo di Mercato IA", "In modifica bottiglia l'IA recupera online la storia della cantina, il prezzo indicativo di mercato e compila solo i campi mancanti.", "NUOVO"),
-    ("⚡", "Arricchimento IA in Blocco", "Filtra i vini senza note storiche o dati mancanti e completali con l'IA fino a 10 bottiglie alla volta in un clic.", "NUOVO"),
-    ("🌐", "Carta QR Ospiti 2.5", "Gli ospiti ora vedono anche storia del vino e della cantina, note di degustazione, provenienza, dosaggio, temperature e abbinamenti.", "AGGIORNATO"),
+    ("📸", "Scatta & Carica a Raffica (AI)", "Carica 10–30 foto di bottiglie dal cellulare in un colpo solo: auto-rotazione EXIF e lettura parallela di tutte le etichette.", "AGGIORNATO"),
+    ("🌐", "Carta QR Ospiti Completa", "Gli ospiti ora vedono anche storia del vino e della cantina, note di degustazione, provenienza, dosaggio, temperature e abbinamenti.", "AGGIORNATO"),
     ("🔄", "Rotazione Foto & Barra Fissa", "Ruota qualsiasi foto 90° SX/DX in 1 tap, barra superiore fissa in I Miei Vini e nuovi filtri per dati mancanti.", "AGGIORNATO"),
     ("📥", "Import / Export Excel & PDF", "Esporta listini professionali in PDF o Excel, liste spesa/da stappare e importa massivamente la tua cantina.", "AGGIORNATO"),
     ("🔒", "Infrastruttura 100% VPS Privata", "Database e archivio fotografico ospitati interamente su server dedicato, veloce e indipendente.", "SICUREZZA"),
@@ -694,7 +696,7 @@ def page_novita():
         f'<div style="background:linear-gradient(135deg, {PRIMARY}33, #1A1A1A);border:1px solid {PRIMARY}55;'
         f'border-radius:16px;padding:22px 26px;margin-bottom:18px;">'
         f'<div style="font-size:0.78em;font-weight:700;letter-spacing:1.2px;color:{ACCENT};text-transform:uppercase;">'
-        f'✨ Aggiornamento CantinaPro · Versione 2.6</div>'
+        f'✨ Aggiornamento CantinaPro · Versione 2.7</div>'
         f'<h2 style="margin:6px 0 6px;color:{TEXT_MAIN};">{saluto} — Ultime Novità Implementate</h2>'
         f'<div style="color:#CCCCCC;font-size:0.92em;">'
         f'Ecco tutte le nuove funzionalità appena rilasciate sul tuo gestionale CantinaPro su server VPS dedicato.'
