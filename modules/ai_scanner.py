@@ -423,3 +423,179 @@ def completa_dati_vino(vino: dict, image_bytes: bytes | None = None) -> tuple[di
         return cleaned, None
     except Exception as e:
         return None, f"Impossibile cercare le informazioni con IA: {e}"
+
+
+def _build_cantina_context(vini: list[dict], nome_cantina: str, anno_corrente: int, mostra_prezzi: bool = True) -> str:
+    """Costruisce un riepilogo strutturato e compatto della cantina per il Sommelier IA."""
+    attivi = [
+        v for v in vini
+        if int(str(v.get("qta") or 0).split()[0] or 0) > 0
+        and v.get("tipo_cat") != "Provati"
+        and not str(v.get("nome") or "").startswith("[Sede:")
+    ]
+    tot_bott = sum(int(str(v.get("qta") or 0).split()[0] or 0) for v in attivi)
+
+    # Conteggio per categoria e sede
+    per_cat: dict[str, int] = {}
+    per_sede: dict[str, int] = {}
+    in_scadenza = []
+    for v in attivi:
+        q = int(str(v.get("qta") or 0).split()[0] or 0)
+        cat = str(v.get("tipo_cat") or "Altro")
+        sede = str(v.get("luogo") or "Senza sede")
+        per_cat[cat] = per_cat.get(cat, 0) + q
+        per_sede[sede] = per_sede.get(sede, 0) + q
+        ba = v.get("beva_a")
+        try:
+            ba_int = int(ba) if ba else 0
+        except Exception:
+            ba_int = 0
+        if 1900 <= ba_int <= anno_corrente + 1:
+            in_scadenza.append(v)
+
+    lines = [
+        f"CANTINA: {nome_cantina or 'La Mia Cantina'} | ANNO CORRENTE: {anno_corrente}",
+        f"TOTALE: {len(attivi)} etichette disponibili, {tot_bott} bottiglie totali.",
+        "PER CATEGORIA: " + (", ".join(f"{k}: {val} bott." for k, val in sorted(per_cat.items(), key=lambda x: -x[1])) or "nessuna"),
+        "PER SEDE: " + (", ".join(f"{k}: {val} bott." for k, val in sorted(per_sede.items(), key=lambda x: -x[1])) or "nessuna"),
+        f"VINI VICINI O OLTRE FINE BEVA (<= {anno_corrente + 1}): {len(in_scadenza)}",
+        "",
+        "ELENCO VINI PRESENTI IN CANTINA:",
+    ]
+
+    # Limite ampio (fino a 350 etichette) con priorità ai vini con beva_a più vicina
+    def _sort_key(item):
+        try:
+            ba = int(item.get("beva_a") or 9999)
+        except Exception:
+            ba = 9999
+        return (ba if ba >= 1900 else 9999, str(item.get("nome") or "").lower())
+
+    for v in sorted(attivi, key=_sort_key)[:350]:
+        parts = [f"- {v.get('nome', '')}"]
+        if v.get("azienda"):
+            parts.append(f"({v['azienda']})")
+        if v.get("annata"):
+            parts.append(f"[{v['annata']}]")
+        parts.append(f"| Cat: {v.get('tipo_cat') or 'N.D.'}")
+        parts.append(f"| Qta: {v.get('qta', 0)}")
+        if v.get("vitigno"):
+            parts.append(f"| Vitigno: {v['vitigno']}")
+        if v.get("formato"):
+            parts.append(f"| Fmt: {v['formato']}")
+        if v.get("luogo"):
+            loc = v["luogo"] + (f" ({v['collocazione']})" if v.get("collocazione") else "")
+            parts.append(f"| Sede: {loc}")
+        if v.get("beva_da") or v.get("beva_a"):
+            parts.append(f"| Beva: {v.get('beva_da') or '?'}–{v.get('beva_a') or '?'}")
+        if mostra_prezzi and v.get("prezzo"):
+            try:
+                pr = float(str(v["prezzo"]).replace(",", "."))
+                if pr > 0:
+                    parts.append(f"| € {pr:.2f}")
+            except Exception:
+                pass
+        if v.get("abbinamenti"):
+            parts.append(f"| Abbin: {str(v['abbinamenti'])[:80]}")
+        if v.get("note"):
+            parts.append(f"| Note: {str(v['note'])[:90]}")
+        lines.append(" ".join(parts))
+
+    return "\n".join(lines)
+
+
+def chat_sommelier_cantina(
+    domanda: str,
+    vini: list[dict],
+    history: list[dict] | None = None,
+    nome_cantina: str = "",
+    anno_corrente: int | None = None,
+    mostra_prezzi: bool = True,
+) -> tuple[str | None, str | None]:
+    """Chat Sommelier IA che analizza i vini reali presenti in cantina e risponde in italiano."""
+    import datetime as _dt
+
+    gemini_key = _get_key("GEMINI_API_KEY")
+    openai_key = _get_key("OPENAI_API_KEY")
+    if not gemini_key and not openai_key:
+        return None, "Chiave AI non configurata (`GEMINI_API_KEY` o `OPENAI_API_KEY`)."
+
+    anno = anno_corrente or _dt.date.today().year
+    contesto = _build_cantina_context(vini, nome_cantina, anno, mostra_prezzi=mostra_prezzi)
+
+    system_prompt = (
+        "Sei il Sommelier IA personale di CantinaPro. Rispondi sempre in italiano, in modo chiaro, concreto, elegante e utile.\n"
+        "REGOLE FONDAMENTALI:\n"
+        "1. Basati ESCLUSIVAMENTE sui vini realmente presenti nell'inventario fornito sotto (non inventare bottiglie non presenti).\n"
+        "2. Quando suggerisci un vino della cantina, cita sempre Nome, Cantina, Annata, Quantità e Sede (se presente).\n"
+        "3. Per i vini da bere presto/in scadenza, considera sia la finestra di beva (Beva DA–A) sia l'annata e la tipologia (es. bianchi/rosati/bollicine giovani oltre 3-5 anni vanno bevuti prima dei grandi rossi da invecchiamento).\n"
+        "4. Usa elenchi puntati puliti e brevi, facili da leggere anche da smartphone.\n\n"
+        f"{contesto}"
+    )
+
+    hist = (history or [])[-10:]
+
+    try:
+        if gemini_key:
+            contents = []
+            for m in hist:
+                role = "user" if m.get("role") == "user" else "model"
+                txt = str(m.get("content") or "").strip()
+                if txt:
+                    contents.append({"role": role, "parts": [{"text": txt}]})
+            contents.append({"role": "user", "parts": [{"text": domanda}]})
+
+            last_err = None
+            for model in ("gemini-flash-latest", "gemini-3-flash-preview", "gemini-flash-lite-latest"):
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={gemini_key}"
+                payload = {
+                    "system_instruction": {"parts": [{"text": system_prompt}]},
+                    "contents": contents,
+                    "generationConfig": {"temperature": 0.4},
+                }
+                req = urllib.request.Request(
+                    url,
+                    data=json.dumps(payload).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                try:
+                    with urllib.request.urlopen(req, timeout=35) as resp:
+                        body = json.loads(resp.read().decode("utf-8"))
+                    cand_parts = body["candidates"][0]["content"].get("parts", [])
+                    reply = "".join(p.get("text", "") for p in cand_parts if isinstance(p, dict)).strip()
+                    if reply:
+                        return reply, None
+                except urllib.error.HTTPError as e:
+                    try:
+                        err_body = e.read().decode("utf-8", errors="ignore")[:220]
+                    except Exception:
+                        err_body = ""
+                    last_err = f"{model} HTTP {e.code}: {err_body or e.reason}"
+                    continue
+                except Exception as e:
+                    last_err = f"{model}: {e}"
+                    continue
+            return None, f"Errore Sommelier IA: {last_err}"
+
+        # Fallback OpenAI
+        messages = [{"role": "system", "content": system_prompt}]
+        for m in hist:
+            role = "user" if m.get("role") == "user" else "assistant"
+            txt = str(m.get("content") or "").strip()
+            if txt:
+                messages.append({"role": role, "content": txt})
+        messages.append({"role": "user", "content": domanda})
+        url = "https://api.openai.com/v1/chat/completions"
+        payload = {"model": "gpt-4o-mini", "temperature": 0.4, "messages": messages}
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Authorization": f"Bearer {openai_key}"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=35) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+        return body["choices"][0]["message"]["content"].strip(), None
+    except Exception as e:
+        return None, f"Errore Sommelier IA: {e}"

@@ -1299,6 +1299,7 @@ def sidebar_admin(tenant):
             ("novita",        "🏠", "Home · Novità"),
             ("dashboard",     "📊", "Dashboard"),
             ("carica_rapido", "📸", "Scatta & Carica"),
+            ("sommelier_ai",  "💬", "Sommelier IA"),
             ("vini",          "🍷", "I Miei Vini"),
             ("mignon",        "🥃", "Mignon"),
             ("movimenti",     "📜", "Movimenti"),
@@ -2108,10 +2109,14 @@ def grid_vini(tenant, tipo="vini"):
     # ── BARRA SUPERIORE FISSA (STICKY) ───────────────────────────────────────
     with st.container(border=True):
         st.markdown('<div class="cantina-sticky-bar" style="display:none;"></div>', unsafe_allow_html=True)
-        # Pulsante rapido mobile per caricamento foto a raffica con AI
-        if st.button("📸 Carica foto bottiglie a raffica con IA", key=f"btn_quick_batch_{tipo}", type="primary", use_container_width=True):
+        # Pulsanti rapidi nella barra superiore fissa: Foto a raffica + Chat Sommelier IA
+        qa1, qa2 = st.columns([2, 1])
+        if qa1.button("📸 Carica foto bottiglie a raffica con IA", key=f"btn_quick_batch_{tipo}", type="primary", use_container_width=True):
             st.session_state.page = "carica_rapido"
             st.session_state["batch_default_tipo"] = tipo
+            st.rerun()
+        if qa2.button("💬 Chat Sommelier IA", key=f"btn_quick_chat_{tipo}", type="secondary", use_container_width=True):
+            st.session_state.page = "sommelier_ai"
             st.rerun()
 
         # Filtri e Aggiungi affiancati per tenere la barra superiore compatta
@@ -2945,6 +2950,106 @@ def page_caricamento_rapido(tenant):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# CHAT SOMMELIER IA — ANALISI E SUGGERIMENTI SULLA CANTINA
+# ─────────────────────────────────────────────────────────────────────────────
+
+def page_sommelier_ai(tenant):
+    tid = tenant["id"]
+    st.markdown(f"<h2 style='color:{ACCENT};margin-bottom:4px;'>💬 Sommelier IA della tua Cantina</h2>", unsafe_allow_html=True)
+    st.caption("Chiedi consigli sui vini presenti in cantina: quali bere prima che scadano, analisi dell'inventario, abbinamenti per una cena o selezioni per occasioni speciali.")
+
+    plan_limits = stripe_billing.get_plan_limits(tenant.get("piano", "base"))
+    is_super = st.session_state.get("ruolo") == "superadmin"
+    can_ai = bool(plan_limits.get("ai_scan", False) or is_super)
+    if not can_ai:
+        st.warning("✨ Il **Sommelier IA** è disponibile dal piano **Pro** (sezione **💳 Abbonamento**).")
+        return
+    if not ai_scanner.ai_disponibile():
+        st.warning("⚠️ Servizio AI non configurato sul server (`GEMINI_API_KEY` mancante).")
+        return
+
+    vini = db.get_vini(tid)
+    attivi = [
+        v for v in vini
+        if to_int(v.get("qta", 0)) > 0
+        and v.get("tipo_cat") != "Provati"
+        and not str(v.get("nome") or "").startswith("[Sede:")
+    ]
+    tot_bott = sum(to_int(v.get("qta", 0)) for v in attivi)
+    anno_oggi = datetime.date.today().year
+    in_scad = sum(
+        1 for v in attivi
+        if v.get("beva_a") and 1900 <= to_int(v.get("beva_a")) <= anno_oggi + 1
+    )
+
+    k1, k2, k3 = st.columns(3)
+    k1.metric("🍷 Etichette disponibili", len(attivi))
+    k2.metric("📦 Bottiglie in cantina", tot_bott)
+    k3.metric("⏳ Da bere presto", in_scad)
+
+    if not attivi:
+        st.info("La tua cantina non ha ancora bottiglie disponibili (qta > 0). Aggiungi qualche vino per iniziare la chat con il Sommelier IA!")
+        return
+
+    chat_key = f"sommelier_chat_{tid}"
+    if chat_key not in st.session_state:
+        st.session_state[chat_key] = []
+
+    # Suggerimenti rapidi 1-tap
+    st.markdown(f"<div style='font-size:0.84em;color:{TEXT_MUTED};margin:6px 0;'>💡 Domande rapide (1 tap):</div>", unsafe_allow_html=True)
+    p1, p2, p3, p4 = st.columns(4)
+    prompt_rapido = None
+    if p1.button("⏳ Quali bere subito?", key="som_q1", use_container_width=True):
+        prompt_rapido = "Analizza i vini presenti nella mia cantina e dimmi quali dovrei bere al più presto (perché vicini o oltre la fine della finestra di beva, oppure per annata/tipologia), in ordine di priorità."
+    if p2.button("📊 Analizza la cantina", key="som_q2", use_container_width=True):
+        prompt_rapido = "Fai un'analisi completa della mia cantina: equilibrio tra tipologie/categorie, punti di forza, eventuali squilibri e 3-4 suggerimenti mirati su cosa potrei comprare per completarla."
+    if p3.button("🍽️ Menu & abbinamenti", key="som_q3", use_container_width=True):
+        prompt_rapido = "Scegliendo solo tra i vini presenti nella mia cantina, proponi 3 abbinamenti top (uno per pesce, uno per carne rossa, uno per aperitivo/formaggi) spiegando perché e a che temperatura servirli."
+    if p4.button("💎 Migliori bottiglie", key="som_q4", use_container_width=True):
+        prompt_rapido = "Quali sono le bottiglie più pregiate o da grande occasione presenti nella mia cantina e qual è il momento ideale per aprirle?"
+
+    # Intestazione conversazione + pulsante reset
+    h1, h2 = st.columns([4, 1])
+    h1.markdown("---")
+    if st.session_state[chat_key]:
+        if h2.button("🗑️ Nuova chat", key="som_reset", use_container_width=True):
+            st.session_state[chat_key] = []
+            st.rerun()
+
+    # Render storico messaggi
+    for msg in st.session_state[chat_key]:
+        with st.chat_message("user" if msg["role"] == "user" else "assistant", avatar="🧑" if msg["role"] == "user" else "🍷"):
+            st.markdown(msg["content"])
+
+    user_input = st.chat_input("Scrivi al Sommelier IA (es. Cosa abbino a un risotto ai funghi? Quali bianchi stanno invecchiando troppo?)")
+    domanda = prompt_rapido or user_input
+
+    if domanda:
+        history_prev = list(st.session_state[chat_key])
+        st.session_state[chat_key].append({"role": "user", "content": domanda})
+        with st.chat_message("user", avatar="🧑"):
+            st.markdown(domanda)
+
+        with st.chat_message("assistant", avatar="🍷"):
+            with st.spinner("🍷 Il Sommelier IA sta analizzando la tua cantina..."):
+                risposta, err = ai_scanner.chat_sommelier_cantina(
+                    domanda=domanda,
+                    vini=attivi,
+                    history=history_prev,
+                    nome_cantina=tenant.get("nome", "La Mia Cantina"),
+                    anno_corrente=anno_oggi,
+                    mostra_prezzi=_is_titolare(),
+                )
+            if risposta:
+                st.markdown(risposta)
+                st.session_state[chat_key].append({"role": "assistant", "content": risposta})
+            else:
+                st.error(err or "Errore durante l'analisi della cantina.")
+        if prompt_rapido:
+            st.rerun()
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # ROUTER PRINCIPALE
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -2963,6 +3068,7 @@ if ruolo == "superadmin" and st.session_state.tenant_view:
     if page == "dashboard":     page_admin_dashboard(tenant)
     elif page == "novita":      page_novita()
     elif page == "carica_rapido": page_caricamento_rapido(tenant)
+    elif page == "sommelier_ai":  page_sommelier_ai(tenant)
     elif page == "vini":        grid_vini(tenant, "vini")
     elif page == "mignon":      grid_vini(tenant, "mignon")
     elif page == "movimenti":   analytics.render_page_movimenti(tenant, db, mostra_costi=True, accent=ACCENT)
@@ -2993,6 +3099,7 @@ else:
     if page == "dashboard":     page_admin_dashboard(user)
     elif page == "novita":      page_novita()
     elif page == "carica_rapido": page_caricamento_rapido(user)
+    elif page == "sommelier_ai":  page_sommelier_ai(user)
     elif page == "vini":        grid_vini(user, "vini")
     elif page == "mignon":      grid_vini(user, "mignon")
     elif page == "movimenti":   analytics.render_page_movimenti(user, db, mostra_costi=_is_titolare(), accent=ACCENT)
