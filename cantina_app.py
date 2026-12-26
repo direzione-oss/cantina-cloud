@@ -2100,12 +2100,17 @@ def grid_vini(tenant, tipo="vini"):
                 fc1,fc2 = st.columns(2)
                 txt = fc1.text_input("Cerca", "").lower()
                 luoghi = sorted(set(v.get("luogo","") for v in data if v.get("luogo")))
-                luogo_f = fc2.selectbox("Sede", ["TUTTE"] + luoghi)
+                luogo_f = fc2.selectbox("📍 Sede", ["TUTTE", "⚠️ Nessuna sede"] + luoghi)
                 fc3,fc4 = st.columns(2)
-                cats = list(dict.fromkeys(CATEGORIE_BASE + [v.get("tipo_cat","") for v in data if v.get("tipo_cat") not in CATEGORIE_BASE]))
-                cat_f = fc3.selectbox("Categoria", ["TUTTI"] + cats)
+                cats = list(dict.fromkeys(CATEGORIE_BASE + [v.get("tipo_cat","") for v in data if v.get("tipo_cat") and v.get("tipo_cat") not in CATEGORIE_BASE]))
+                cat_f = fc3.selectbox("🏷️ Categoria", ["TUTTI", "⚠️ Nessuna categoria"] + cats)
                 formati = sorted(set(v.get("formato","") for v in data if v.get("formato")))
-                fmt_f = fc4.selectbox("🍾 Formato", ["TUTTI"] + formati)
+                fmt_f = fc4.selectbox("🍾 Formato", ["TUTTI", "⚠️ Nessun formato"] + formati)
+                ai_f = st.selectbox(
+                    "✨ Analisi IA",
+                    ["TUTTI", "✨ Non analizzati con IA", "✅ Già analizzati con IA"],
+                    key=f"flt_ai_{tipo}",
+                )
 
         with top_c2:
             with st.expander("➕ Aggiungi nuovo vino", expanded=False):
@@ -2113,19 +2118,51 @@ def grid_vini(tenant, tipo="vini"):
                     st.success("✅ Inserito!")
                     st.rerun()
 
+        def _is_analizzato_ia(v_item: dict) -> bool:
+            """Una bottiglia risulta analizzata/arricchita con IA se ha i campi enologici compilati."""
+            nome_v = str(v_item.get("nome") or "").strip()
+            if nome_v.startswith("⚠️ Da completare"):
+                return False
+            has_abb = bool(str(v_item.get("abbinamenti") or "").strip())
+            has_tmp = bool(str(v_item.get("temperatura_servizio") or "").strip())
+            has_vit = bool(str(v_item.get("vitigno") or "").strip())
+            has_not = bool(str(v_item.get("note") or "").strip())
+            has_beva = bool(int(v_item.get("beva_da") or 0) or int(v_item.get("beva_a") or 0))
+            # Considerata analizzata se ha almeno 2 tra i campi enologici tipici dell'IA
+            return sum([has_abb, has_tmp, has_vit, has_not, has_beva]) >= 2
+
         # Lista filtrata (calcolata qui per mostrare conteggio e paginazione nella barra fissa)
         vini_f = []
         for v in reversed(data):
             if txt and not any(txt in str(val).lower() for val in v.values()): continue
-            if luogo_f != "TUTTE" and v.get("luogo") != luogo_f: continue
-            if fmt_f != "TUTTI" and v.get("formato","") != fmt_f: continue
+
+            luogo_v = str(v.get("luogo") or "").strip()
+            if luogo_f == "⚠️ Nessuna sede":
+                if luogo_v: continue
+            elif luogo_f != "TUTTE" and luogo_v != luogo_f:
+                continue
+
+            fmt_v = str(v.get("formato") or "").strip()
+            if fmt_f == "⚠️ Nessun formato":
+                if fmt_v: continue
+            elif fmt_f != "TUTTI" and fmt_v != fmt_f:
+                continue
+
+            if ai_f == "✨ Non analizzati con IA" and _is_analizzato_ia(v):
+                continue
+            elif ai_f == "✅ Già analizzati con IA" and not _is_analizzato_ia(v):
+                continue
+
             q = to_int(v.get("qta",0))
+            cat_v = str(v.get("tipo_cat") or "").strip()
             if cat_f == "TUTTI":
                 if q <= 0: continue
+            elif cat_f == "⚠️ Nessuna categoria":
+                if (cat_v and cat_v != "⚠️ DA CATALOGARE") or q <= 0: continue
             elif cat_f == "Provati":
-                if v.get("tipo_cat") != "Provati" and q > 0: continue
+                if cat_v != "Provati" and q > 0: continue
             else:
-                if v.get("tipo_cat") != cat_f or q <= 0: continue
+                if cat_v != cat_f or q <= 0: continue
             vini_f.append(v)
 
         # ── PAGINAZIONE ──────────────────────────────────────────────────────
@@ -2133,7 +2170,7 @@ def grid_vini(tenant, tipo="vini"):
         n_tot   = len(vini_f)
         n_pag   = max(1, (n_tot + PER_PAG - 1) // PER_PAG)
 
-        _filtro_key = f"{tipo}|{txt}|{luogo_f}|{cat_f}|{fmt_f}"
+        _filtro_key = f"{tipo}|{txt}|{luogo_f}|{cat_f}|{fmt_f}|{ai_f}"
         if st.session_state.get("inv_tipo_key") != _filtro_key:
             st.session_state.inv_pagina  = 0
             st.session_state.inv_tipo_key = _filtro_key
