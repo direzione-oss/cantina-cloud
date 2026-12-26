@@ -30,7 +30,8 @@ PROMPT_ETICHETTA = """Sei un sommelier esperto. Analizza l'immagine di questa et
   "abbinamenti": "2-3 abbinamenti gastronomici brevi separati da virgola",
   "beva_da": 2024,
   "beva_a": 2032,
-  "note": "Breve nota degustativa (max 1 frase)"
+  "note": "Breve nota degustativa (max 1 frase)",
+  "storia": "Breve storia e curiosità sulla cantina, sul territorio o su questo vino (2-3 frasi coinvolgenti per l'ospite, in italiano)"
 }
 Se un campo non è leggibile o determinabile, usa stringa vuota "" (o null per beva_da/beva_a)."""
 
@@ -190,6 +191,7 @@ def analizza_etichetta(image_bytes: bytes) -> tuple[dict | None, str | None]:
             "beva_da": _clean_int(data.get("beva_da")),
             "beva_a": _clean_int(data.get("beva_a")),
             "note": str(data.get("note") or "").strip(),
+            "storia": str(data.get("storia") or "").strip(),
         }
         return cleaned, None
     except Exception as e:
@@ -226,6 +228,7 @@ def analizza_etichetta_safe(filename: str, image_bytes: bytes) -> dict:
             "beva_da": None,
             "beva_a": None,
             "note": "",
+            "storia": "",
         },
         "errore": err or "Errore sconosciuto",
         "image_bytes": image_bytes,
@@ -248,22 +251,32 @@ Ti fornisco i dati attualmente presenti di una bottiglia (ed eventualmente la su
   "abbinamenti": "2-3 abbinamenti gastronomici brevi separati da virgola",
   "beva_da": 2024,
   "beva_a": 2032,
-  "note": "Breve nota degustativa e profilo organolettico (max 2 frasi, in italiano)"
+  "note": "Breve nota degustativa e profilo organolettico (max 2 frasi, in italiano)",
+  "storia": "Storia della cantina, del territorio e/o curiosità storiche su questo specifico vino recuperate da fonti affidabili (2-4 frasi coinvolgenti per gli ospiti, in italiano)"
 }
 Non inventare annate a caso se non sono note. Se un campo non è determinabile con ragionevole certezza, lascia stringa vuota "" (o null per beva_da/beva_a)."""
 
 
-def _call_gemini_parts(parts: list, api_key: str) -> dict:
+def _call_gemini_parts(parts: list, api_key: str, use_search: bool = False) -> dict:
     last_err = None
+    # Se use_search=True tenta prima con Google Search Grounding (senza responseMimeType) poi fallback standard
+    attempts = []
     for model in ("gemini-flash-latest", "gemini-3-flash-preview", "gemini-flash-lite-latest"):
+        if use_search:
+            attempts.append((model, True))
+        attempts.append((model, False))
+
+    for model, with_search in attempts:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+        gen_cfg = {"temperature": 0.2}
+        if not with_search:
+            gen_cfg["responseMimeType"] = "application/json"
         payload = {
             "contents": [{"parts": parts}],
-            "generationConfig": {
-                "temperature": 0.2,
-                "responseMimeType": "application/json",
-            },
+            "generationConfig": gen_cfg,
         }
+        if with_search:
+            payload["tools"] = [{"google_search": {}}]
         req = urllib.request.Request(
             url,
             data=json.dumps(payload).encode("utf-8"),
@@ -271,19 +284,20 @@ def _call_gemini_parts(parts: list, api_key: str) -> dict:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=30) as resp:
+            with urllib.request.urlopen(req, timeout=35) as resp:
                 body = json.loads(resp.read().decode("utf-8"))
-            text = body["candidates"][0]["content"]["parts"][0]["text"]
+            cand_parts = body["candidates"][0]["content"].get("parts", [])
+            text = "".join(p.get("text", "") for p in cand_parts if isinstance(p, dict))
             return _extract_json(text)
         except urllib.error.HTTPError as e:
             try:
                 err_body = e.read().decode("utf-8", errors="ignore")[:220]
             except Exception:
                 err_body = ""
-            last_err = f"{model} HTTP {e.code}: {err_body or e.reason}"
+            last_err = f"{model}{'+search' if with_search else ''} HTTP {e.code}: {err_body or e.reason}"
             continue
         except Exception as e:
-            last_err = f"{model}: {e}"
+            last_err = f"{model}{'+search' if with_search else ''}: {e}"
             continue
     raise RuntimeError(f"Gemini errore: {last_err}")
 
@@ -321,7 +335,7 @@ def completa_dati_vino(vino: dict, image_bytes: bytes | None = None) -> tuple[di
             parts = [{"text": prompt_finale}]
             if b64_img:
                 parts.append({"inline_data": {"mime_type": "image/jpeg", "data": b64_img}})
-            data = _call_gemini_parts(parts, gemini_key)
+            data = _call_gemini_parts(parts, gemini_key, use_search=True)
         else:
             content = [{"type": "text", "text": prompt_finale}]
             if b64_img:
@@ -365,6 +379,7 @@ def completa_dati_vino(vino: dict, image_bytes: bytes | None = None) -> tuple[di
             "beva_da": _clean_int(data.get("beva_da")),
             "beva_a": _clean_int(data.get("beva_a")),
             "note": str(data.get("note") or "").strip(),
+            "storia": str(data.get("storia") or "").strip(),
         }
         return cleaned, None
     except Exception as e:

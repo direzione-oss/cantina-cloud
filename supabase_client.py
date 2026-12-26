@@ -131,7 +131,8 @@ def _init_db():
             beva_a INTEGER,
             prezzo_vendita REAL DEFAULT 0,
             temperatura_servizio TEXT DEFAULT '',
-            abbinamenti TEXT DEFAULT ''
+            abbinamenti TEXT DEFAULT '',
+            storia TEXT DEFAULT ''
         );
 
         CREATE TABLE IF NOT EXISTS mignon (
@@ -210,8 +211,11 @@ def _init_db():
             ("prezzo_vendita", "REAL DEFAULT 0"),
             ("temperatura_servizio", "TEXT DEFAULT ''"),
             ("abbinamenti", "TEXT DEFAULT ''"),
+            ("storia", "TEXT DEFAULT ''"),
         ):
             _ensure_column(conn, "vini", col, cdef)
+
+        _ensure_column(conn, "mignon", "storia", "TEXT DEFAULT ''")
 
         for col, cdef in (
             ("stripe_customer_id", "TEXT DEFAULT ''"),
@@ -654,13 +658,13 @@ VINI_COLS = {
     "tenant_id", "nome", "azienda", "provenienza", "luogo", "collocazione",
     "annata", "gradi", "formato", "vitigno", "tipo_vino", "zucchero",
     "prezzo", "qta", "foto_url", "note", "giudizio", "tipo_cat", "cat_origine", "created_at",
-    "soglia_minima", "beva_da", "beva_a", "prezzo_vendita", "temperatura_servizio", "abbinamenti"
+    "soglia_minima", "beva_da", "beva_a", "prezzo_vendita", "temperatura_servizio", "abbinamenti", "storia"
 }
 
 MIGNON_COLS = {
     "tenant_id", "nome", "azienda", "annata", "vitigno", "gradi",
     "prezzo", "qta", "formato", "provenienza", "luogo",
-    "note", "foto_url", "tipo_cat", "collocazione", "tipo_vino", "zucchero", "giudizio", "cat_origine"
+    "note", "foto_url", "tipo_cat", "collocazione", "tipo_vino", "zucchero", "giudizio", "cat_origine", "storia"
 }
 
 

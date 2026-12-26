@@ -92,6 +92,13 @@ def render_lista_qr(tenant: dict, tutti_vini: list[dict], lista_luogo: str, cate
             color: #d6cfc5; font-size: 0.78em; margin-top: 6px; line-height: 1.45;
             background: #171210; border-left: 2px solid #C9A84C66; padding: 6px 10px; border-radius: 0 6px 6px 0;
         }
+        .wine-story {
+            color: #cfc8be; font-size: 0.77em; margin-top: 6px; line-height: 1.5;
+            background: #141016; border-left: 2px solid #8B1A1A; padding: 7px 10px; border-radius: 0 6px 6px 0;
+        }
+        .wine-story-title {
+            color: #C9A84C; font-weight: 600; font-size: 0.9em; margin-bottom: 2px;
+        }
         .wine-giudizio {
             color: #e6c97a; font-size: 0.76em; margin-top: 5px; font-style: italic;
         }
@@ -144,6 +151,7 @@ def render_lista_qr(tenant: dict, tutti_vini: list[dict], lista_luogo: str, cate
             or cerca in str(v.get("provenienza", "")).lower()
             or cerca in str(v.get("abbinamenti", "")).lower()
             or cerca in str(v.get("note", "")).lower()
+            or cerca in str(v.get("storia", "")).lower()
         )
     ]
 
@@ -187,6 +195,7 @@ def render_lista_qr(tenant: dict, tutti_vini: list[dict], lista_luogo: str, cate
                 prov = _html.escape(str(v.get("provenienza") or "").strip())
                 abbin = _html.escape(str(v.get("abbinamenti") or "").strip())
                 note_deg = _html.escape(str(v.get("note") or "").strip())
+                storia_txt = _html.escape(str(v.get("storia") or "").strip())
                 giudizio = _html.escape(str(v.get("giudizio") or "").strip())
                 mat_lbl, _ = stato_maturazione(v.get("beva_da"), v.get("beva_a"))
                 beva_da, beva_a = v.get("beva_da"), v.get("beva_a")
@@ -219,6 +228,7 @@ def render_lista_qr(tenant: dict, tutti_vini: list[dict], lista_luogo: str, cate
                             {f'<div class="wine-pair">🍽️ <b>Abbinamenti:</b> {abbin}</div>' if abbin else ''}
                             {f'<div style="font-size:0.74em;color:#bdb5a8;margin-top:3px;">⏳ {mat_full}</div>' if mat_full else ''}
                             {f'<div class="wine-note">📝 {note_deg}</div>' if note_deg else ''}
+                            {f'<div class="wine-story"><div class="wine-story-title">🏛️ Storia & Cantina</div>{storia_txt}</div>' if storia_txt else ''}
                             {f'<div class="wine-giudizio">⭐ Note d’assaggio: {giudizio}</div>' if giudizio else ''}
                         </div>
                         <div class="wine-right">
@@ -302,6 +312,8 @@ def render_portale_vendita(tenant: dict, vini: list[dict]):
                     st.caption(f"🍽️ **Abbinamenti:** {v['abbinamenti']}")
                 if v.get("note"):
                     st.caption(f"📝 {v['note']}")
+                if v.get("storia"):
+                    st.caption(f"🏛️ **Storia:** {v['storia']}")
                 if v.get("giudizio"):
                     st.caption(f"⭐ *Note d’assaggio: {v['giudizio']}*")
                 prezzo_pub = _to_float(v.get("prezzo_vendita") or v.get("prezzo") or 0)

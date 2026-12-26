@@ -1502,8 +1502,10 @@ def dialog_scheda(v):
         )
         st.markdown(f'<div style="padding:4px 0;">{html}</div>', unsafe_allow_html=True)
 
-    if v.get("note") or v.get("giudizio"):
+    if v.get("note") or v.get("giudizio") or v.get("storia"):
         st.divider()
+        if v.get("storia"):
+            st.markdown(f'<div style="margin-bottom:10px;"><span style="color:#C9A84C;font-weight:700;font-size:0.8em;">🏛️ STORIA DEL VINO E DELLA CANTINA</span><br><span style="color:#F0EDE8;">{_html.escape(str(v["storia"]))}</span></div>', unsafe_allow_html=True)
         if v.get("note"):
             st.markdown(f'<div><span style="color:#C9A84C;font-weight:700;font-size:0.8em;">📝 NOTE</span><br><span style="color:#F0EDE8;">{_html.escape(str(v["note"]))}</span></div>', unsafe_allow_html=True)
         if v.get("giudizio"):
@@ -1651,7 +1653,7 @@ def form_vino(tenant_id, tipo="vini", vino_esistente=None):
                         def _is_missing_str(val):
                             return not str(val or "").strip()
 
-                        for fk in ("azienda", "annata", "vitigno", "gradi", "provenienza", "temperatura_servizio", "abbinamenti", "note"):
+                        for fk in ("azienda", "annata", "vitigno", "gradi", "provenienza", "temperatura_servizio", "abbinamenti", "note", "storia"):
                             if _is_missing_str(v.get(fk)) and dati_ai.get(fk):
                                 proposti[fk] = dati_ai[fk]
                         if _is_missing_str(v.get("formato")) and dati_ai.get("formato"):
@@ -1702,7 +1704,7 @@ def form_vino(tenant_id, tipo="vini", vino_esistente=None):
             "formato": "Formato", "tipo_cat": "Categoria", "tipo_vino": "Tipo vino",
             "zucchero": "Zuccheri", "provenienza": "Provenienza",
             "temperatura_servizio": "Temp. servizio", "abbinamenti": "Abbinamenti",
-            "beva_da": "Beva DA", "beva_a": "Beva A", "note": "Note",
+            "beva_da": "Beva DA", "beva_a": "Beva A", "note": "Note", "storia": "Storia vino / cantina",
         }
         righe_html = "".join(
             f"<div style='margin:3px 0;font-size:0.86em;'>"
@@ -1778,6 +1780,7 @@ def form_vino(tenant_id, tipo="vini", vino_esistente=None):
             temp_serv=""; beva_da=0; beva_a=0; abbinamenti=""
 
         note = st.text_area(_lbl("📝 Note", "note"), v.get("note",""), height=80)
+        storia = st.text_area(_lbl("🏛️ Storia del vino / della cantina", "storia"), v.get("storia",""), height=95, placeholder="Storia della cantina, del territorio o curiosità sul vino visibili agli ospiti...")
         foto = st.file_uploader("📸 Foto etichetta", type=["jpg","jpeg","png"])
         if v.get("foto_url"):
             st.image(v["foto_url"], width=120, caption="Foto attuale")
@@ -1804,7 +1807,7 @@ def form_vino(tenant_id, tipo="vini", vino_esistente=None):
                 "qta":qta, "soglia_minima":soglia_minima,
                 "formato":calcola_formato(fmt_in), "provenienza":prov.strip(),
                 "luogo":final_luogo, "collocazione":collocazione.strip(),
-                "note":note, "foto_url":foto_url,
+                "note":note, "storia":storia.strip(), "foto_url":foto_url,
                 "tipo_cat":final_cat,
                 "giudizio":v.get("giudizio",""), "cat_origine":v.get("cat_origine",""),
                 "beva_da": beva_da if beva_da >= 1900 else None,
@@ -2127,9 +2130,10 @@ def grid_vini(tenant, tipo="vini"):
             has_tmp = bool(str(v_item.get("temperatura_servizio") or "").strip())
             has_vit = bool(str(v_item.get("vitigno") or "").strip())
             has_not = bool(str(v_item.get("note") or "").strip())
+            has_sto = bool(str(v_item.get("storia") or "").strip())
             has_beva = bool(int(v_item.get("beva_da") or 0) or int(v_item.get("beva_a") or 0))
             # Considerata analizzata se ha almeno 2 tra i campi enologici tipici dell'IA
-            return sum([has_abb, has_tmp, has_vit, has_not, has_beva]) >= 2
+            return sum([has_abb, has_tmp, has_vit, has_not, has_sto, has_beva]) >= 2
 
         # Lista filtrata (calcolata qui per mostrare conteggio e paginazione nella barra fissa)
         vini_f = []
@@ -2618,6 +2622,7 @@ def _salva_bottiglia_da_batch(tid: str, tipo: str, item: dict, img_bytes: bytes,
         "luogo": final_luogo,
         "collocazione": (item.get("collocazione") if item.get("collocazione") is not None else colloc_def).strip(),
         "note": (item.get("note") or "").strip(),
+        "storia": (item.get("storia") or "").strip(),
         "foto_url": foto_url,
         "tipo_cat": (item.get("tipo_cat") or ("Mignon" if tipo == "mignon" else "⚠️ DA CATALOGARE")).strip(),
         "giudizio": "",
