@@ -1207,7 +1207,8 @@ def genera_pdf_etichette(lista, titolo="Etichette", num_offset=0):
         # Foto bottiglia centrata e contenuta nel box (nessuno sbordo anche per foto panoramiche)
         foto_url = v.get("foto_url", "")
         img_y = y + 18
-        box_h = 38.0
+        img_h = 38.0
+        box_h = img_h
         box_w = E_W - 8.0  # 4mm margine SX e DX
         if foto_url:
             tmp_path = None
