@@ -1160,8 +1160,8 @@ def genera_pdf_catalogo(lista, nome_cantina="Cantina"):
 
 def genera_pdf_etichette(lista, titolo="Etichette", num_offset=0):
     """Genera PDF con etichette stile originale: griglia 3×3 su A4 portrait.
-    Ogni etichetta: cerchietto, #N grande, foto bottiglia, nome, azienda, annata, sede.
-    num_offset: offset per la numerazione (es. se stampi da posizione 5, offset=4)."""
+    Ogni etichetta usa il numero fisso e immutabile v['id'] (AUTOINCREMENT DB),
+    così non cambia mai una volta abbinato alla bottiglia."""
     import urllib.request, tempfile
 
     pdf = FPDF(orientation="P", unit="mm", format="A4")
@@ -1197,8 +1197,8 @@ def genera_pdf_etichette(lista, titolo="Etichette", num_offset=0):
         pdf.set_draw_color(180, 180, 180)
         pdf.ellipse(cx - 2.5, cy_circle - 2.5, 5, 5)
 
-        # Numero grande
-        num = idx + 1 + num_offset
+        # Numero fisso e immutabile dell'etichetta (= ID database AUTOINCREMENT)
+        num = v.get("id") if v.get("id") is not None else (idx + 1 + num_offset)
         pdf.set_xy(x + 2, y + 7)
         pdf.set_font("Arial", "B", 22)
         pdf.set_text_color(0, 0, 0)
@@ -1518,7 +1518,7 @@ def dialog_scheda(v):
 
         vid_short = _html.escape(str(v.get('id',''))[:8])
         html = (
-            f'<div style="font-size:0.72em;color:#888;font-family:monospace;margin-bottom:6px;">ID: {vid_short}</div>'
+            f'<div style="font-size:0.78em;color:#C9A84C;font-family:monospace;font-weight:700;margin-bottom:6px;">🏷️ Etichetta #{vid_short}</div>'
             f'<h3 style="color:#C9A84C;margin-bottom:16px;font-size:1.3em;border-bottom:1px solid #2A2A2A;padding-bottom:10px;">{_html.escape(str(v.get("nome","")))}</h3>'
             + r("🏭", "Cantina", v.get("azienda", ""))
             + r("📅", "Annata", v.get("annata", ""))
@@ -2024,41 +2024,43 @@ def page_admin_dashboard(tenant):
             st.warning(f"⚠️ Excel non disponibile: {_e}")
     st.markdown("---")
 
-    # ── STAMPA ETICHETTE CON INTERVALLO ───────────────────────────────
+    # ── STAMPA ETICHETTE CON INTERVALLO PER NUMERO FISSO (#ID) ────────
     if giacenza:
+        giacenza_ord = sorted(giacenza, key=lambda x: to_int(x.get("id", 0)))
+        ids_disp = [to_int(v.get("id", 0)) for v in giacenza_ord if v.get("id") is not None]
+        min_id = min(ids_disp) if ids_disp else 1
+        max_id = max(ids_disp) if ids_disp else 1
+
         st.markdown(f"""<div style='font-size:1em;font-weight:600;color:{ACCENT};margin-bottom:8px;'>
-            🏷️ Stampa Etichette
+            🏷️ Stampa Etichette (Numerazione Fissa #ID)
             <div style='font-size:0.75em;font-weight:400;color:#888;margin-top:4px;'>
-            Seleziona l'intervallo di vini da stampare (per non ristampare etichette gi&agrave; fatte).
+            Ogni bottiglia ha un numero etichetta fisso e immutabile (#ID): non cambia mai nemmeno eliminando o bevendo altri vini.
             </div></div>""", unsafe_allow_html=True)
 
-        # Numera i vini in giacenza per dare un indice leggibile
         et1, et2, et3 = st.columns([1, 1, 1])
         with et1:
-            id_da = st.number_input("Da posizione", min_value=1, max_value=len(giacenza),
-                                     value=1, step=1, key="et_da")
+            id_da = st.number_input("Da Etichetta #", min_value=min_id, max_value=max_id,
+                                     value=min_id, step=1, key="et_da")
         with et2:
-            id_a = st.number_input("A posizione", min_value=1, max_value=len(giacenza),
-                                    value=len(giacenza), step=1, key="et_a")
+            id_a = st.number_input("A Etichetta #", min_value=min_id, max_value=max_id,
+                                    value=max_id, step=1, key="et_a")
+        selezione = [v for v in giacenza_ord if id_da <= to_int(v.get("id", 0)) <= id_a] if id_da <= id_a else []
         with et3:
             st.markdown(f"<div style='padding-top:28px;font-size:0.85em;color:{TEXT_MUTED};'>"
-                        f"Totale: <b style='color:{ACCENT};'>{max(0, id_a - id_da + 1)}</b> etichette"
+                        f"Totale: <b style='color:{ACCENT};'>{len(selezione)}</b> etichette"
                         f"</div>", unsafe_allow_html=True)
 
-        if id_da <= id_a:
-            selezione = giacenza[id_da - 1 : id_a]
-            if selezione:
-                try:
-                    _b_et = genera_pdf_etichette(selezione,
-                                f"Etichette {tenant.get('nome','Cantina')} ({id_da}-{id_a})",
-                                num_offset=id_da - 1)
-                    st.download_button(f"Stampa {len(selezione)} etichette (pos. {id_da}–{id_a})",
-                                       data=_b_et,
-                                       file_name=f"etichette_{id_da}_{id_a}.pdf",
-                                       mime="application/pdf",
-                                       use_container_width=True, key="dl_etichette")
-                except Exception as e:
-                    st.error(f"Errore PDF etichette: {e}")
+        if selezione:
+            try:
+                _b_et = genera_pdf_etichette(selezione,
+                            f"Etichette {tenant.get('nome','Cantina')} (#{id_da}-#{id_a})")
+                st.download_button(f"🏷️ Stampa {len(selezione)} etichette (#{id_da}–#{id_a})",
+                                   data=_b_et,
+                                   file_name=f"etichette_{id_da}_{id_a}.pdf",
+                                   mime="application/pdf",
+                                   use_container_width=True, key="dl_etichette")
+            except Exception as e:
+                st.error(f"Errore PDF etichette: {e}")
 
     st.markdown("---")
 
@@ -2416,7 +2418,7 @@ def grid_vini(tenant, tipo="vini"):
                               if v.get("giudizio") else '')
                 st.markdown(f"""
                 <div style="padding:10px 12px;">
-                    <div style="font-size:0.7em;color:#888;font-family:monospace;margin-bottom:4px;">ID: {vid_short}</div>
+                    <div style="font-size:0.74em;color:{ACCENT};font-family:monospace;font-weight:700;margin-bottom:4px;">🏷️ Etichetta #{vid_short}</div>
                     {_price_line}
                     <div style="color:{TEXT_MUTED};font-size:0.8em;">{_az} &middot; {_ann}</div>
                     <div style="margin-top:6px;font-size:0.82em;">
