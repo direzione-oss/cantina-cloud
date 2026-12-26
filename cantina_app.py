@@ -49,9 +49,23 @@ html, body {{
 [data-testid="stMain"], [data-testid="block-container"],
 header[data-testid="stHeader"] {{
     background-color: {BG_DARK} !important;
+    position: sticky !important;
+    top: 0 !important;
+    z-index: 99 !important;
 }}
 header[data-testid="stHeader"] * {{
     color: {TEXT_MAIN} !important;
+}}
+/* ── BARRA SUPERIORE FISSA (I Miei Vini / Mignon) ── */
+[data-testid="stVerticalBlockBorderWrapper"]:has(.cantina-sticky-bar) {{
+    position: sticky !important;
+    top: 2.85rem !important;
+    z-index: 90 !important;
+    background-color: {BG_DARK} !important;
+    border: 1px solid #2A2A2A !important;
+    border-radius: 12px !important;
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.78) !important;
+    margin-bottom: 10px !important;
 }}
 
 /* ── TESTO GLOBALE — solo tag semantici, NO div generico ── */
@@ -2070,31 +2084,80 @@ def grid_vini(tenant, tipo="vini"):
     data_fn = db.get_vini if tipo=="vini" else db.get_mignon
     data = data_fn(tid)
 
-    # Pulsante rapido mobile per caricamento foto a raffica con AI
-    if st.button("📸 Carica foto bottiglie a raffica con IA", key=f"btn_quick_batch_{tipo}", type="primary", use_container_width=True):
-        st.session_state.page = "carica_rapido"
-        st.session_state["batch_default_tipo"] = tipo
-        st.rerun()
-
-    # Filtri
-    with st.expander("🔍 Filtri e ricerca", expanded=False):
-        fc1,fc2 = st.columns(2)
-        txt = fc1.text_input("Cerca", "").lower()
-        luoghi = sorted(set(v.get("luogo","") for v in data if v.get("luogo")))
-        luogo_f = fc2.selectbox("Sede", ["TUTTE"] + luoghi)
-        fc3,fc4 = st.columns(2)
-        cats = list(dict.fromkeys(CATEGORIE_BASE + [v.get("tipo_cat","") for v in data if v.get("tipo_cat") not in CATEGORIE_BASE]))
-        cat_f = fc3.selectbox("Categoria", ["TUTTI"] + cats)
-        formati = sorted(set(v.get("formato","") for v in data if v.get("formato")))
-        fmt_f = fc4.selectbox("🍾 Formato", ["TUTTI"] + formati)
-
-    # Aggiungi nuovo
-    with st.expander("➕ Aggiungi nuovo vino", expanded=False):
-        if form_vino(tid, tipo):
-            st.success("✅ Inserito!")
+    # ── BARRA SUPERIORE FISSA (STICKY) ───────────────────────────────────────
+    with st.container(border=True):
+        st.markdown('<div class="cantina-sticky-bar" style="display:none;"></div>', unsafe_allow_html=True)
+        # Pulsante rapido mobile per caricamento foto a raffica con AI
+        if st.button("📸 Carica foto bottiglie a raffica con IA", key=f"btn_quick_batch_{tipo}", type="primary", use_container_width=True):
+            st.session_state.page = "carica_rapido"
+            st.session_state["batch_default_tipo"] = tipo
             st.rerun()
 
-    st.markdown("---")
+        # Filtri e Aggiungi affiancati per tenere la barra superiore compatta
+        top_c1, top_c2 = st.columns(2)
+        with top_c1:
+            with st.expander("🔍 Filtri e ricerca", expanded=False):
+                fc1,fc2 = st.columns(2)
+                txt = fc1.text_input("Cerca", "").lower()
+                luoghi = sorted(set(v.get("luogo","") for v in data if v.get("luogo")))
+                luogo_f = fc2.selectbox("Sede", ["TUTTE"] + luoghi)
+                fc3,fc4 = st.columns(2)
+                cats = list(dict.fromkeys(CATEGORIE_BASE + [v.get("tipo_cat","") for v in data if v.get("tipo_cat") not in CATEGORIE_BASE]))
+                cat_f = fc3.selectbox("Categoria", ["TUTTI"] + cats)
+                formati = sorted(set(v.get("formato","") for v in data if v.get("formato")))
+                fmt_f = fc4.selectbox("🍾 Formato", ["TUTTI"] + formati)
+
+        with top_c2:
+            with st.expander("➕ Aggiungi nuovo vino", expanded=False):
+                if form_vino(tid, tipo):
+                    st.success("✅ Inserito!")
+                    st.rerun()
+
+        # Lista filtrata (calcolata qui per mostrare conteggio e paginazione nella barra fissa)
+        vini_f = []
+        for v in reversed(data):
+            if txt and not any(txt in str(val).lower() for val in v.values()): continue
+            if luogo_f != "TUTTE" and v.get("luogo") != luogo_f: continue
+            if fmt_f != "TUTTI" and v.get("formato","") != fmt_f: continue
+            q = to_int(v.get("qta",0))
+            if cat_f == "TUTTI":
+                if q <= 0: continue
+            elif cat_f == "Provati":
+                if v.get("tipo_cat") != "Provati" and q > 0: continue
+            else:
+                if v.get("tipo_cat") != cat_f or q <= 0: continue
+            vini_f.append(v)
+
+        # ── PAGINAZIONE ──────────────────────────────────────────────────────
+        PER_PAG = 50
+        n_tot   = len(vini_f)
+        n_pag   = max(1, (n_tot + PER_PAG - 1) // PER_PAG)
+
+        _filtro_key = f"{tipo}|{txt}|{luogo_f}|{cat_f}|{fmt_f}"
+        if st.session_state.get("inv_tipo_key") != _filtro_key:
+            st.session_state.inv_pagina  = 0
+            st.session_state.inv_tipo_key = _filtro_key
+
+        pg = st.session_state.inv_pagina
+        pg = max(0, min(pg, n_pag - 1))
+        st.session_state.inv_pagina = pg
+
+        inizio = pg * PER_PAG
+        fine   = min(inizio + PER_PAG, n_tot)
+        vini_pag = vini_f[inizio:fine]
+
+        if n_pag > 1:
+            pa1, pa2, pa3 = st.columns([1, 3, 1])
+            if pa1.button("← Prec.", disabled=(pg == 0), key=f"pag_prec_{tipo}", use_container_width=True):
+                st.session_state.inv_pagina = pg - 1; st.rerun()
+            pa2.markdown(
+                f"<div style='text-align:center;color:{TEXT_MUTED};font-size:0.85em;padding-top:6px;'>"
+                f"<b>{n_tot} bottiglie</b> · Pagina <b>{pg+1}</b> di <b>{n_pag}</b> ({inizio+1}–{fine})"
+                f"</div>", unsafe_allow_html=True)
+            if pa3.button("Succ. →", disabled=(pg >= n_pag-1), key=f"pag_next_{tipo}", use_container_width=True):
+                st.session_state.inv_pagina = pg + 1; st.rerun()
+        else:
+            st.markdown(f"<div style='font-size:0.86em;color:{TEXT_MUTED};'><b>{n_tot} bottiglie trovate</b></div>", unsafe_allow_html=True)
 
     # Modifica in pagina
     if st.session_state.id_modifica:
@@ -2115,53 +2178,6 @@ def grid_vini(tenant, tipo="vini"):
                 st.session_state.id_modifica = None
                 st.rerun()
             st.markdown("</div>", unsafe_allow_html=True)
-
-    # Lista filtrata
-    vini_f = []
-    for v in reversed(data):
-        if txt and not any(txt in str(val).lower() for val in v.values()): continue
-        if luogo_f != "TUTTE" and v.get("luogo") != luogo_f: continue
-        if fmt_f != "TUTTI" and v.get("formato","") != fmt_f: continue
-        q = to_int(v.get("qta",0))
-        if cat_f == "TUTTI":
-            if q <= 0: continue
-        elif cat_f == "Provati":
-            if v.get("tipo_cat") != "Provati" and q > 0: continue
-        else:
-            if v.get("tipo_cat") != cat_f or q <= 0: continue
-        vini_f.append(v)
-
-    st.markdown(f"**{len(vini_f)} bottiglie trovate**")
-
-    # ── PAGINAZIONE ──────────────────────────────────────────────────────────
-    PER_PAG = 50
-    n_tot   = len(vini_f)
-    n_pag   = max(1, (n_tot + PER_PAG - 1) // PER_PAG)
-
-    # Reset pagina se cambiano i filtri (chiave = combinazione filtri attivi)
-    _filtro_key = f"{tipo}|{txt}|{luogo_f}|{cat_f}|{fmt_f}"
-    if st.session_state.get("inv_tipo_key") != _filtro_key:
-        st.session_state.inv_pagina  = 0
-        st.session_state.inv_tipo_key = _filtro_key
-
-    pg = st.session_state.inv_pagina
-    pg = max(0, min(pg, n_pag - 1))  # clamp sicuro
-    st.session_state.inv_pagina = pg
-
-    inizio = pg * PER_PAG
-    fine   = min(inizio + PER_PAG, n_tot)
-    vini_pag = vini_f[inizio:fine]
-
-    if n_pag > 1:
-        pa1, pa2, pa3 = st.columns([1, 3, 1])
-        if pa1.button("← Prec.", disabled=(pg == 0), key=f"pag_prec_{tipo}", use_container_width=True):
-            st.session_state.inv_pagina = pg - 1; st.rerun()
-        pa2.markdown(
-            f"<div style='text-align:center;color:{TEXT_MUTED};font-size:0.85em;padding-top:6px;'>"
-            f"Pagina <b>{pg+1}</b> di <b>{n_pag}</b> · {inizio+1}–{fine} di {n_tot}"
-            f"</div>", unsafe_allow_html=True)
-        if pa3.button("Succ. →", disabled=(pg >= n_pag-1), key=f"pag_next_{tipo}", use_container_width=True):
-            st.session_state.inv_pagina = pg + 1; st.rerun()
 
     with st.container(height=680, border=True):
         cols = st.columns(3)
