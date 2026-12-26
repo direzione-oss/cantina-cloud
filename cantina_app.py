@@ -242,6 +242,7 @@ details summary {{ color: {TEXT_MAIN} !important; font-weight: 500 !important; }
 
 /* ── ALERT BOXES ── */
 [data-testid="stAlert"] p, [data-testid="stAlert"] div {{ color: {TEXT_MAIN} !important; }}
+[data-testid="stException"], [data-testid="stException"] * {{ color: #1A1A1A !important; }}
 
 /* ── TOOLTIP scuri ── */
 [data-testid="stTooltipContent"],
