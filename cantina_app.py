@@ -6,6 +6,7 @@ Ruoli: superadmin | admin (cliente) | portale pubblico
 """
 import streamlit as st
 import os, random, base64, datetime, hashlib, re, smtplib, uuid
+import urllib.parse, urllib.request
 import html as _html  # html.escape() per prevenire XSS in unsafe_allow_html
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
