@@ -651,23 +651,24 @@ def _banner_trial(user: dict):
         pass
 
 
+# Formato tupla: (icona, titolo, descrizione, tag, data_ora)
 NOVITA_PROGRAMMA = [
-    ("🏷️", "Etichette PDF: ID Fisso & Foto Centrate", "Numerazione etichette fissa e immutabile basata sull'ID univoco del database (non cambia mai eliminando bottiglie) e foto ridimensionate e centrate nel box senza sbordi.", "NUOVO"),
-    ("🌙", "Tema Dark Nativo & Contrasto Ottimizzato", "Tema scuro nativo su tutta l'app con contrasto potenziato su expander, avvisi, grafici e testi in grassetto per la massima leggibilità.", "NUOVO"),
-    ("⚡", "Arricchimento IA in Blocco", "Filtra i vini senza note storiche o dati mancanti e completali con l'IA fino a 10 bottiglie alla volta in un clic.", "NUOVO"),
-    ("💬", "Sommelier IA della tua Cantina", "Chat interattiva che analizza i tuoi vini reali, segnala quelli in scadenza, suggerisce abbinamenti e genera liste PDF/WhatsApp.", "NUOVO"),
-    ("🏛️", "Storia Online & Prezzo di Mercato IA", "In modifica bottiglia l'IA recupera online la storia della cantina, il prezzo indicativo di mercato e compila solo i campi mancanti.", "NUOVO"),
-    ("📸", "Scatta & Carica a Raffica (AI)", "Carica 10–30 foto di bottiglie dal cellulare in un colpo solo: auto-rotazione EXIF e lettura parallela di tutte le etichette.", "AGGIORNATO"),
-    ("🌐", "Carta QR Ospiti Completa", "Gli ospiti ora vedono anche storia del vino e della cantina, note di degustazione, provenienza, dosaggio, temperature e abbinamenti.", "AGGIORNATO"),
-    ("🔄", "Rotazione Foto & Barra Fissa", "Ruota qualsiasi foto 90° SX/DX in 1 tap, barra superiore fissa in I Miei Vini e nuovi filtri per dati mancanti.", "AGGIORNATO"),
-    ("📥", "Import / Export Excel & PDF", "Esporta listini professionali in PDF o Excel, liste spesa/da stappare e importa massivamente la tua cantina.", "AGGIORNATO"),
-    ("🔒", "Infrastruttura 100% VPS Privata", "Database e archivio fotografico ospitati interamente su server dedicato, veloce e indipendente.", "SICUREZZA"),
+    ("🏷️", "Etichette PDF: ID Fisso & Foto Centrate", "Numerazione etichette fissa e immutabile basata sull'ID univoco del database (non cambia mai eliminando bottiglie) e foto ridimensionate e centrate nel box senza sbordi.", "NUOVO", "26/12/2026 · 18:54"),
+    ("🌙", "Tema Dark Nativo & Contrasto Ottimizzato", "Tema scuro nativo su tutta l'app con contrasto potenziato su expander, avvisi, grafici e testi in grassetto per la massima leggibilità.", "NUOVO", "26/12/2026 · 18:26"),
+    ("⚡", "Arricchimento IA in Blocco & Liste Rapide", "Filtra i vini senza note storiche o dati mancanti e completali con l'IA fino a 10 bottiglie alla volta in un clic; nuove liste PDF/WhatsApp Da stappare e Spesa.", "NUOVO", "26/12/2026 · 18:21"),
+    ("💬", "Sommelier IA della tua Cantina", "Chat interattiva che analizza i tuoi vini reali, segnala quelli in scadenza, suggerisce abbinamenti e genera liste PDF/WhatsApp.", "NUOVO", "26/12/2026 · 18:04"),
+    ("🏛️", "Storia Online & Prezzo di Mercato IA", "In modifica bottiglia e Scatta & Carica l'IA recupera online la storia della cantina e il prezzo indicativo di mercato, con filtro dedicato per Note storiche.", "NUOVO", "26/12/2026 · 17:50"),
+    ("🌐", "Carta QR Ospiti Completa", "Gli ospiti ora vedono anche storia del vino e della cantina, note di degustazione, provenienza, tipologia, dosaggio, maturazione e assaggio.", "AGGIORNATO", "26/12/2026 · 17:43"),
+    ("🔄", "Rotazione Foto, Barra Fissa & Filtri", "Ruota qualsiasi foto 90° SX/DX in 1 tap, barra superiore fissa in I Miei Vini, scrollbar ad alto contrasto e nuovi filtri per dati mancanti.", "AGGIORNATO", "26/12/2026 · 17:39"),
+    ("📸", "Scatta & Carica a Raffica (AI)", "Carica 10–30 foto di bottiglie dal cellulare in un colpo solo: auto-rotazione EXIF e lettura parallela AI Vision di tutte le etichette.", "AGGIORNATO", "26/12/2026 · 17:04"),
+    ("📥", "Import / Export Excel & PDF", "Esporta listini professionali in PDF o Excel, liste spesa/da stappare e importa massivamente la tua cantina.", "AGGIORNATO", "26/12/2026 · 16:49"),
+    ("🔒", "Infrastruttura 100% VPS Privata", "Database e archivio fotografico ospitati interamente su server dedicato, veloce e indipendente.", "SICUREZZA", "08/11/2026 · 09:38"),
 ]
 
 
 def _render_novita_html(cols_css: str = "repeat(2, minmax(0, 1fr))") -> str:
     cards = []
-    for icon, titolo, desc, tag in NOVITA_PROGRAMMA:
+    for icon, titolo, desc, tag, data_ora in NOVITA_PROGRAMMA:
         tag_bg = f"{PRIMARY}44" if tag == "NUOVO" else (f"{ACCENT}26" if tag == "AGGIORNATO" else "#14532d44")
         tag_col = "#f8b4b4" if tag == "NUOVO" else (ACCENT if tag == "AGGIORNATO" else "#4ade80")
         cards.append(
@@ -678,6 +679,7 @@ def _render_novita_html(cols_css: str = "repeat(2, minmax(0, 1fr))") -> str:
             f'<span style="font-size:0.68em;font-weight:700;letter-spacing:0.5px;padding:2px 8px;'
             f'border-radius:999px;background:{tag_bg};color:{tag_col};white-space:nowrap;">{tag}</span>'
             f'</div>'
+            f'<div style="font-size:0.74em;color:{ACCENT};opacity:0.9;font-weight:500;">🕒 {data_ora}</div>'
             f'<div style="font-size:0.83em;color:#BDB8B0;line-height:1.45;">{desc}</div>'
             f'</div>'
         )
@@ -692,11 +694,12 @@ def page_novita():
     u_cur = st.session_state.get("user") or {}
     nome_u = _html.escape(str(u_cur.get("utente_nome") or u_cur.get("nome") or ""))
     saluto = f"Bentornato, {nome_u}" if nome_u else "Bentornato in CantinaPro"
+    ultimo_agg = NOVITA_PROGRAMMA[0][4] if NOVITA_PROGRAMMA else ""
     hero_html = (
         f'<div style="background:linear-gradient(135deg, {PRIMARY}33, #1A1A1A);border:1px solid {PRIMARY}55;'
         f'border-radius:16px;padding:22px 26px;margin-bottom:18px;">'
         f'<div style="font-size:0.78em;font-weight:700;letter-spacing:1.2px;color:{ACCENT};text-transform:uppercase;">'
-        f'✨ Aggiornamento CantinaPro · Versione 2.7</div>'
+        f'✨ Aggiornamento CantinaPro · Versione 2.7 · Ultimo rilascio: {ultimo_agg}</div>'
         f'<h2 style="margin:6px 0 6px;color:{TEXT_MAIN};">{saluto} — Ultime Novità Implementate</h2>'
         f'<div style="color:#CCCCCC;font-size:0.92em;">'
         f'Ecco tutte le nuove funzionalità appena rilasciate sul tuo gestionale CantinaPro su server VPS dedicato.'
