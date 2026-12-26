@@ -1243,14 +1243,14 @@ def genera_pdf_etichette(lista, titolo="Etichette", num_offset=0):
                 # Se fallisce, metti placeholder
                 pdf.set_xy(x + 2, img_y + 10)
                 pdf.set_font("Arial", "", 8)
+                pdf.set_text_color(180, 180, 180)
+                pdf.cell(E_W - 4, 5, "(no foto)", 0, 0, "C")
             finally:
                 if tmp_path and os.path.exists(tmp_path):
                     try:
                         os.unlink(tmp_path)
                     except Exception:
                         pass
-                pdf.set_text_color(180, 180, 180)
-                pdf.cell(E_W - 4, 5, "(no foto)", 0, 0, "C")
         else:
             pdf.set_xy(x + 2, img_y + 10)
             pdf.set_font("Arial", "", 8)
