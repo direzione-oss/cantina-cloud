@@ -86,7 +86,15 @@ def render_lista_qr(tenant: dict, tutti_vini: list[dict], lista_luogo: str, cate
         .wine-nome { font-weight: 600; color: #F0EDE8; font-size: 1em; }
         .wine-sub { color: #999; font-size: 0.8em; margin-top: 2px; }
         .wine-meta { color: #C9A84C; font-size: 0.76em; margin-top: 4px; }
-        .wine-pair { color: #888; font-size: 0.75em; margin-top: 3px; font-style: italic; }
+        .wine-origin { color: #b8b0a4; font-size: 0.75em; margin-top: 3px; }
+        .wine-pair { color: #a89f91; font-size: 0.76em; margin-top: 4px; }
+        .wine-note {
+            color: #d6cfc5; font-size: 0.78em; margin-top: 6px; line-height: 1.45;
+            background: #171210; border-left: 2px solid #C9A84C66; padding: 6px 10px; border-radius: 0 6px 6px 0;
+        }
+        .wine-giudizio {
+            color: #e6c97a; font-size: 0.76em; margin-top: 5px; font-style: italic;
+        }
         .wine-right { text-align: right; min-width: 72px; }
         .wine-price { font-size: 1.05em; font-weight: 700; color: #C9A84C; }
         .wine-qta { font-size: 0.76em; color: #888; margin-top: 2px; }
@@ -133,7 +141,9 @@ def render_lista_qr(tenant: dict, tutti_vini: list[dict], lista_luogo: str, cate
             or cerca in str(v.get("nome", "")).lower()
             or cerca in str(v.get("azienda", "")).lower()
             or cerca in str(v.get("vitigno", "")).lower()
+            or cerca in str(v.get("provenienza", "")).lower()
             or cerca in str(v.get("abbinamenti", "")).lower()
+            or cerca in str(v.get("note", "")).lower()
         )
     ]
 
@@ -168,9 +178,21 @@ def render_lista_qr(tenant: dict, tutti_vini: list[dict], lista_luogo: str, cate
                 fmt = _html.escape(str(v.get("formato", "0.75 L")))
                 gradi = f"{_html.escape(str(v.get('gradi')))}%" if v.get("gradi") else ""
                 temp = f"🌡️ {_html.escape(str(v.get('temperatura_servizio')))}" if v.get("temperatura_servizio") else ""
-                meta = " · ".join(filter(None, [f"🍾 {fmt}", gradi, temp]))
-                abbin = _html.escape(str(v.get("abbinamenti") or ""))
+                tipo_v = str(v.get("tipo_vino") or "").strip()
+                zucch_v = str(v.get("zucchero") or "").strip()
+                stile_parts = [p for p in (tipo_v, zucch_v if zucch_v and zucch_v != "N.S." else "") if p]
+                stile = _html.escape(" · ".join(stile_parts))
+                meta = " · ".join(filter(None, [f"🍾 {fmt}", gradi, stile, temp]))
+
+                prov = _html.escape(str(v.get("provenienza") or "").strip())
+                abbin = _html.escape(str(v.get("abbinamenti") or "").strip())
+                note_deg = _html.escape(str(v.get("note") or "").strip())
+                giudizio = _html.escape(str(v.get("giudizio") or "").strip())
                 mat_lbl, _ = stato_maturazione(v.get("beva_da"), v.get("beva_a"))
+                beva_da, beva_a = v.get("beva_da"), v.get("beva_a")
+                beva_range = f" ({beva_da}–{beva_a})" if (beva_da and beva_a) else (f" (dal {beva_da})" if beva_da else (f" (fino al {beva_a})" if beva_a else ""))
+                mat_full = f"{_html.escape(mat_lbl)}{_html.escape(beva_range)}" if mat_lbl else ""
+
                 foto = _html.escape(str(v.get("foto_url", "")), quote=True)
                 thumb_html = f'<img class="wine-thumb" src="{foto}" alt=""/>' if foto else '<div class="wine-thumb-empty">🍷</div>'
 
@@ -192,9 +214,12 @@ def render_lista_qr(tenant: dict, tutti_vini: list[dict], lista_luogo: str, cate
                         <div class="wine-info">
                             <div class="wine-nome">{nome}</div>
                             {f'<div class="wine-sub">{sub}</div>' if sub else ''}
+                            {f'<div class="wine-origin">🌍 {prov}</div>' if prov else ''}
                             <div class="wine-meta">{meta}</div>
-                            {f'<div class="wine-pair">🍽️ {abbin}</div>' if abbin else ''}
-                            {f'<div style="font-size:0.72em;color:#aaa;margin-top:2px;">{_html.escape(mat_lbl)}</div>' if mat_lbl else ''}
+                            {f'<div class="wine-pair">🍽️ <b>Abbinamenti:</b> {abbin}</div>' if abbin else ''}
+                            {f'<div style="font-size:0.74em;color:#bdb5a8;margin-top:3px;">⏳ {mat_full}</div>' if mat_full else ''}
+                            {f'<div class="wine-note">📝 {note_deg}</div>' if note_deg else ''}
+                            {f'<div class="wine-giudizio">⭐ Note d’assaggio: {giudizio}</div>' if giudizio else ''}
                         </div>
                         <div class="wine-right">
                             {price_html}
@@ -258,13 +283,27 @@ def render_portale_vendita(tenant: dict, vini: list[dict]):
                 if v.get("foto_url"):
                     st.image(v["foto_url"], use_container_width=True)
                 st.markdown(f"**{v['nome']}**")
-                st.caption(f"{v.get('azienda','')} · {v.get('annata','')}")
-                meta = f"🍇 {v.get('vitigno','') or 'N.D.'} · {v.get('formato','0.75 L')}"
-                if v.get("temperatura_servizio"):
-                    meta += f" · 🌡️ {v['temperatura_servizio']}"
-                st.markdown(meta)
+                sub_p = " · ".join(filter(None, [v.get("azienda", ""), v.get("annata", ""), v.get("provenienza", "")]))
+                if sub_p:
+                    st.caption(sub_p)
+                stile_p = [x for x in (v.get("tipo_vino", ""), v.get("zucchero", "") if v.get("zucchero") not in ("", "N.S.", None) else "") if x]
+                meta_parts = [
+                    f"🍇 {v.get('vitigno')}" if v.get("vitigno") else "",
+                    f"🍾 {v.get('formato', '0.75 L')}",
+                    f"{v.get('gradi')}%" if v.get("gradi") else "",
+                    " · ".join(stile_p),
+                    f"🌡️ {v['temperatura_servizio']}" if v.get("temperatura_servizio") else "",
+                ]
+                st.markdown(" · ".join(filter(None, meta_parts)))
+                mat_lbl, _ = stato_maturazione(v.get("beva_da"), v.get("beva_a"))
+                if mat_lbl:
+                    st.caption(f"⏳ {mat_lbl}")
                 if v.get("abbinamenti"):
-                    st.caption(f"🍽️ {v['abbinamenti']}")
+                    st.caption(f"🍽️ **Abbinamenti:** {v['abbinamenti']}")
+                if v.get("note"):
+                    st.caption(f"📝 {v['note']}")
+                if v.get("giudizio"):
+                    st.caption(f"⭐ *Note d’assaggio: {v['giudizio']}*")
                 prezzo_pub = _to_float(v.get("prezzo_vendita") or v.get("prezzo") or 0)
                 st.markdown(f"💶 **€ {prezzo_pub:,.2f}** · Disp.: {v['qta']}")
                 if wa_phone:
