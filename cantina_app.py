@@ -275,9 +275,21 @@ details summary,
 }}
 [data-testid="stFileUploader"] p, [data-testid="stFileUploader"] span {{ color: #AAAAAA !important; }}
 
-/* ── ALERT BOXES ── */
-[data-testid="stAlert"] p, [data-testid="stAlert"] div {{ color: {TEXT_MAIN} !important; }}
-[data-testid="stException"], [data-testid="stException"] * {{ color: #1A1A1A !important; }}
+/* ── ALERT BOXES (success / info / warning / error) ── */
+[data-testid="stAlert"],
+[data-testid="stAlert"] > div,
+[data-testid="stAlertContainer"] {{
+    background-color: #1C1C22 !important;
+    border: 1px solid #33333D !important;
+    border-radius: 10px !important;
+    color: {TEXT_MAIN} !important;
+}}
+[data-testid="stAlert"] p,
+[data-testid="stAlert"] div,
+[data-testid="stAlert"] span,
+[data-testid="stAlert"] strong,
+[data-testid="stAlert"] b {{ color: {TEXT_MAIN} !important; }}
+[data-testid="stException"], [data-testid="stException"] * {{ color: #F0EDE8 !important; }}
 
 /* ── TOOLTIP scuri ── */
 [data-testid="stTooltipContent"],

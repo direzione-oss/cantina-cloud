@@ -4,3 +4,10 @@ magicEnabled = false
 [server]
 enableStaticServing = true
 headless = true
+
+[theme]
+base = "dark"
+primaryColor = "#7B1E3C"
+backgroundColor = "#0E0E0E"
+secondaryBackgroundColor = "#1A1A1A"
+textColor = "#F0EDE8"
