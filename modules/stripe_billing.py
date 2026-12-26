@@ -22,7 +22,7 @@ PLAN_CATALOG = {
     },
     "base": {
         "label": "🥈 Base",
-        "prezzo_mese": "€ 19 / mese",
+        "prezzo_mese": "€ 2 / mese",
         "max_etichette": 200,
         "max_staff": 1,
         "ai_scan": False,
@@ -31,7 +31,7 @@ PLAN_CATALOG = {
     },
     "pro": {
         "label": "🥇 Pro",
-        "prezzo_mese": "€ 39 / mese",
+        "prezzo_mese": "€ 5 / mese",
         "max_etichette": 999999,
         "max_staff": 5,
         "ai_scan": True,
@@ -40,7 +40,7 @@ PLAN_CATALOG = {
     },
     "enterprise": {
         "label": "💎 Enterprise",
-        "prezzo_mese": "€ 79 / mese",
+        "prezzo_mese": "€ 10 / mese",
         "max_etichette": 999999,
         "max_staff": 50,
         "ai_scan": True,
