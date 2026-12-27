@@ -1977,7 +1977,6 @@ def page_admin_dashboard(tenant):
 
     # ── Bottiglie Terminate ──────────────────────────────────────────
     terminate = [v for v in vini if to_int(v.get("qta",0)) == 0
-                 and v.get("tipo_cat") != "Provati"
                  and v.get("nome","").strip()
                  and not v.get("nome","").startswith("[Sede:")]
     if terminate:
@@ -1985,12 +1984,25 @@ def page_admin_dashboard(tenant):
             for v in sorted(terminate, key=lambda x: x.get("nome","")):
                 vid = _html.escape(str(v.get("id",""))[:8])
                 sede_orig = _html.escape(str(v.get("luogo", "—")))
+                is_stappata = v.get("tipo_cat") == "Provati"
+                badge = (
+                    f' <span style="background:#7A1F2B;color:#fff;font-size:0.74em;'
+                    f'padding:2px 6px;border-radius:6px;margin-left:6px;">🍷 Stappata</span>'
+                    if is_stappata else ""
+                )
+                giud = (v.get("giudizio") or "").strip()
+                giud_html = (
+                    f'<div style="color:#C9A84C;font-size:0.82em;margin-top:2px;font-style:italic;">'
+                    f'“{_html.escape(giud[:120])}”</div>'
+                    if giud else ""
+                )
                 st.markdown(f"""<div style="padding:6px 10px;border-bottom:1px solid #1e1e1e;
-                    font-size:0.88em;display:flex;justify-content:space-between;">
-                    <span><code style="color:#888;">{vid}</code> &nbsp;
+                    font-size:0.88em;display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+                    <div><code style="color:#888;">{vid}</code> &nbsp;
                     <b>{_html.escape(str(v.get('nome','')))}</b>
-                    <span style="color:{TEXT_MUTED};"> · {_html.escape(str(v.get('azienda','')))}</span></span>
-                    <span style="color:{TEXT_MUTED};font-size:0.85em;">ex: {sede_orig}</span>
+                    <span style="color:{TEXT_MUTED};"> · {_html.escape(str(v.get('azienda','')))}</span>{badge}
+                    {giud_html}</div>
+                    <span style="color:{TEXT_MUTED};font-size:0.85em;white-space:nowrap;">ex: {sede_orig}</span>
                 </div>""", unsafe_allow_html=True)
 
 
