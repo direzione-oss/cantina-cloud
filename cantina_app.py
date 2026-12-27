@@ -653,6 +653,7 @@ def _banner_trial(user: dict):
 
 # Formato tupla: (icona, titolo, descrizione, tag, data_ora)
 NOVITA_PROGRAMMA = [
+    ("🍷", "Numero Etichetta in Finestra di Beva & Liste", "In Finestra di Beva — Da Stappare, Sotto-Scorta e nelle liste PDF/WhatsApp ora appare subito il riferimento #ID dell'etichetta per trovare la bottiglia in un attimo.", "NUOVO", "27/12/2026 · 08:23"),
     ("🏷️", "Etichette PDF: ID Fisso & Foto Centrate", "Numerazione etichette fissa e immutabile basata sull'ID univoco del database (non cambia mai eliminando bottiglie) e foto ridimensionate e centrate nel box senza sbordi.", "NUOVO", "26/12/2026 · 18:54"),
     ("🌙", "Tema Dark Nativo & Contrasto Ottimizzato", "Tema scuro nativo su tutta l'app con contrasto potenziato su expander, avvisi, grafici e testi in grassetto per la massima leggibilità.", "NUOVO", "26/12/2026 · 18:26"),
     ("⚡", "Arricchimento IA in Blocco & Liste Rapide", "Filtra i vini senza note storiche o dati mancanti e completali con l'IA fino a 10 bottiglie alla volta in un clic; nuove liste PDF/WhatsApp Da stappare e Spesa.", "NUOVO", "26/12/2026 · 18:21"),
@@ -3154,6 +3155,8 @@ def page_sommelier_ai(tenant):
         pdf.ln(4)
         pdf.set_text_color(30, 30, 30)
         for idx_i, v_i in enumerate(items, 1):
+            vid_i = str(v_i.get("id", ""))[:8]
+            id_pref = f"[#{vid_i}] " if vid_i else ""
             nome_i = pp(v_i.get("nome", ""))
             az_i = pp(v_i.get("azienda", ""))
             ann_i = pp(v_i.get("annata", ""))
@@ -3165,7 +3168,7 @@ def page_sommelier_ai(tenant):
                 else f"Rimaste: {q_i} bott. | Sede: {sede_i}" + (f" | € {to_float(v_i.get('prezzo',0)):,.2f}" if (_is_titolare() and to_float(v_i.get("prezzo",0)) > 0) else "")
             )
             pdf.set_font("Helvetica", "B", 10)
-            pdf.cell(0, 6, pp(f"{idx_i}. {nome_i} ({az_i} {ann_i})"), new_x="LMARGIN", new_y="NEXT")
+            pdf.cell(0, 6, pp(f"{idx_i}. {id_pref}{nome_i} ({az_i} {ann_i})"), new_x="LMARGIN", new_y="NEXT")
             pdf.set_font("Helvetica", "", 8.5)
             pdf.set_text_color(90, 90, 90)
             pdf.cell(0, 5, pp(f"    {extra}"), new_x="LMARGIN", new_y="NEXT")
@@ -3176,8 +3179,10 @@ def page_sommelier_ai(tenant):
     def _wa_url_lista(titolo_wa: str, items: list[dict], tipo_lista: str) -> str:
         righe = [f"*{titolo_wa} — {tenant.get('nome', 'Cantina')}* ({datetime.date.today().strftime('%d/%m/%Y')})", ""]
         for v_i in items[:25]:
+            vid_i = str(v_i.get("id", ""))[:8]
+            id_pref = f"[#{vid_i}] " if vid_i else ""
             det = f"beva ≤ {v_i.get('beva_a')}" if tipo_lista == "stappare" else f"rimaste: {to_int(v_i.get('qta',0))}"
-            righe.append(f"• {v_i.get('nome','')} ({v_i.get('azienda','')} {v_i.get('annata','')}) — {det}")
+            righe.append(f"• {id_pref}{v_i.get('nome','')} ({v_i.get('azienda','')} {v_i.get('annata','')}) — {det}")
         if len(items) > 25:
             righe.append(f"...e altre {len(items) - 25} etichette")
         return "https://wa.me/?text=" + urllib.parse.quote("\n".join(righe))
@@ -3188,7 +3193,9 @@ def page_sommelier_ai(tenant):
             st.markdown(f"**⏳ Da stappare presto ({len(da_stappare)})**")
             if da_stappare:
                 for v_s in da_stappare[:6]:
-                    st.caption(f"• **{v_s.get('nome','')}** ({v_s.get('annata','')}) — entro {v_s.get('beva_a')} · {to_int(v_s.get('qta',0))} bott.")
+                    vid_s = str(v_s.get("id", ""))[:8]
+                    id_s = f"`#{vid_s}` " if vid_s else ""
+                    st.caption(f"• {id_s}**{v_s.get('nome','')}** ({v_s.get('annata','')}) — entro {v_s.get('beva_a')} · {to_int(v_s.get('qta',0))} bott.")
                 if len(da_stappare) > 6:
                     st.caption(f"...e altre {len(da_stappare) - 6} etichette")
                 st.download_button(
