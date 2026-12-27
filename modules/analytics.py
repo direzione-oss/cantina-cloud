@@ -34,7 +34,7 @@ def stato_maturazione(beva_da, beva_a) -> tuple[str, str]:
     return (f"🟢 Entro il {a}", "pronto")
 
 
-def render_dashboard_alerts(vini: list[dict], accent: str = "#C9A84C"):
+def render_dashboard_alerts(vini: list[dict], accent: str = "#C9A84C", on_open_scheda=None):
     """Mostra alert sotto-scorta e finestra di maturazione in Dashboard."""
     attivi = [
         v for v in vini
@@ -61,40 +61,81 @@ def render_dashboard_alerts(vini: list[dict], accent: str = "#C9A84C"):
     with c1:
         if sotto_scorta:
             with st.expander(f"⚠️ Sotto-Scorta ({len(sotto_scorta)} etichette)", expanded=True):
-                for v, q, soglia in sotto_scorta[:15]:
-                    vid = _html.escape(str(v.get("id", ""))[:8])
-                    id_badge = (
-                        f"<span style='display:inline-block;background:#C9A84C22;color:{accent};"
-                        f"border:1px solid #C9A84C55;border-radius:6px;padding:1px 6px;"
-                        f"font-family:monospace;font-size:0.84em;font-weight:700;margin-right:6px;'>"
-                        f"🏷️ #{vid}</span>"
-                    ) if vid else ""
-                    st.markdown(
-                        f"<div style='padding:6px 0;border-bottom:1px solid #2A2A2A;font-size:0.88em;color:#F0EDE8;'>"
-                        f"{id_badge}<b style='color:#F0EDE8;'>{_html.escape(str(v.get('nome','')))}</b> "
-                        f"<span style='color:#B0A89E;'>({_html.escape(str(v.get('luogo','')))})</span> — "
-                        f"<span style='color:#f59e0b;font-weight:700;'>{q} pz</span> "
-                        f"<span style='color:#999;'>(soglia {soglia})</span></div>",
-                        unsafe_allow_html=True,
-                    )
+                for idx, (v, q, soglia) in enumerate(sotto_scorta[:15]):
+                    vid = str(v.get("id", ""))[:8]
+                    vid_esc = _html.escape(vid)
+                    if on_open_scheda is not None and vid:
+                        r_id, r_txt = st.columns([1.35, 5.2])
+                        with r_id:
+                            if st.button(
+                                f"🏷️ #{vid}",
+                                key=f"dash_scorta_id_{vid}_{idx}",
+                                use_container_width=True,
+                                help="Apri Scheda Tecnica della bottiglia",
+                            ):
+                                on_open_scheda(v)
+                        with r_txt:
+                            st.markdown(
+                                f"<div style='padding:7px 0 6px;border-bottom:1px solid #2A2A2A;font-size:0.88em;color:#F0EDE8;'>"
+                                f"<b style='color:#F0EDE8;'>{_html.escape(str(v.get('nome','')))}</b> "
+                                f"<span style='color:#B0A89E;'>({_html.escape(str(v.get('luogo','')))})</span> — "
+                                f"<span style='color:#f59e0b;font-weight:700;'>{q} pz</span> "
+                                f"<span style='color:#999;'>(soglia {soglia})</span></div>",
+                                unsafe_allow_html=True,
+                            )
+                    else:
+                        id_badge = (
+                            f"<span style='display:inline-block;background:#C9A84C22;color:{accent};"
+                            f"border:1px solid #C9A84C55;border-radius:6px;padding:1px 6px;"
+                            f"font-family:monospace;font-size:0.84em;font-weight:700;margin-right:6px;'>"
+                            f"🏷️ #{vid_esc}</span>"
+                        ) if vid_esc else ""
+                        st.markdown(
+                            f"<div style='padding:6px 0;border-bottom:1px solid #2A2A2A;font-size:0.88em;color:#F0EDE8;'>"
+                            f"{id_badge}<b style='color:#F0EDE8;'>{_html.escape(str(v.get('nome','')))}</b> "
+                            f"<span style='color:#B0A89E;'>({_html.escape(str(v.get('luogo','')))})</span> — "
+                            f"<span style='color:#f59e0b;font-weight:700;'>{q} pz</span> "
+                            f"<span style='color:#999;'>(soglia {soglia})</span></div>",
+                            unsafe_allow_html=True,
+                        )
     with c2:
         if da_bere:
             with st.expander(f"🍷 Finestra di Beva — Da Stappare ({len(da_bere)})", expanded=True):
-                for v, lbl in da_bere[:15]:
-                    vid = _html.escape(str(v.get("id", ""))[:8])
-                    id_badge = (
-                        f"<span style='display:inline-block;background:#C9A84C22;color:{accent};"
-                        f"border:1px solid #C9A84C55;border-radius:6px;padding:1px 6px;"
-                        f"font-family:monospace;font-size:0.84em;font-weight:700;margin-right:6px;'>"
-                        f"🏷️ #{vid}</span>"
-                    ) if vid else ""
-                    st.markdown(
-                        f"<div style='padding:6px 0;border-bottom:1px solid #2A2A2A;font-size:0.88em;color:#F0EDE8;'>"
-                        f"{id_badge}<b style='color:#F0EDE8;'>{_html.escape(str(v.get('nome','')))}</b> "
-                        f"<span style='color:#B0A89E;'>{_html.escape(str(v.get('annata','')))}</span> — "
-                        f"<span style='color:{accent};font-weight:600;'>{_html.escape(lbl)}</span></div>",
-                        unsafe_allow_html=True,
-                    )
+                for idx, (v, lbl) in enumerate(da_bere[:15]):
+                    vid = str(v.get("id", ""))[:8]
+                    vid_esc = _html.escape(vid)
+                    if on_open_scheda is not None and vid:
+                        r_id, r_txt = st.columns([1.35, 5.2])
+                        with r_id:
+                            if st.button(
+                                f"🏷️ #{vid}",
+                                key=f"dash_beva_id_{vid}_{idx}",
+                                use_container_width=True,
+                                help="Apri Scheda Tecnica della bottiglia",
+                            ):
+                                on_open_scheda(v)
+                        with r_txt:
+                            st.markdown(
+                                f"<div style='padding:7px 0 6px;border-bottom:1px solid #2A2A2A;font-size:0.88em;color:#F0EDE8;'>"
+                                f"<b style='color:#F0EDE8;'>{_html.escape(str(v.get('nome','')))}</b> "
+                                f"<span style='color:#B0A89E;'>{_html.escape(str(v.get('annata','')))}</span> — "
+                                f"<span style='color:{accent};font-weight:600;'>{_html.escape(lbl)}</span></div>",
+                                unsafe_allow_html=True,
+                            )
+                    else:
+                        id_badge = (
+                            f"<span style='display:inline-block;background:#C9A84C22;color:{accent};"
+                            f"border:1px solid #C9A84C55;border-radius:6px;padding:1px 6px;"
+                            f"font-family:monospace;font-size:0.84em;font-weight:700;margin-right:6px;'>"
+                            f"🏷️ #{vid_esc}</span>"
+                        ) if vid_esc else ""
+                        st.markdown(
+                            f"<div style='padding:6px 0;border-bottom:1px solid #2A2A2A;font-size:0.88em;color:#F0EDE8;'>"
+                            f"{id_badge}<b style='color:#F0EDE8;'>{_html.escape(str(v.get('nome','')))}</b> "
+                            f"<span style='color:#B0A89E;'>{_html.escape(str(v.get('annata','')))}</span> — "
+                            f"<span style='color:{accent};font-weight:600;'>{_html.escape(lbl)}</span></div>",
+                            unsafe_allow_html=True,
+                        )
 
 
 def render_page_movimenti(tenant: dict, db, mostra_costi: bool = True, accent: str = "#C9A84C"):

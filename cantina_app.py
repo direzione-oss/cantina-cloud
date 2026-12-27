@@ -653,7 +653,7 @@ def _banner_trial(user: dict):
 
 # Formato tupla: (icona, titolo, descrizione, tag, data_ora)
 NOVITA_PROGRAMMA = [
-    ("🍷", "Numero Etichetta in Finestra di Beva & Liste", "In Finestra di Beva — Da Stappare, Sotto-Scorta e nelle liste PDF/WhatsApp ora appare subito il riferimento #ID dell'etichetta per trovare la bottiglia in un attimo.", "NUOVO", "27/12/2026 · 08:23"),
+    ("🍷", "ID Etichetta Cliccabile in Finestra di Beva & Liste", "In Finestra di Beva — Da Stappare, Sotto-Scorta e nelle liste rapide il riferimento #ID è ora cliccabile per aprire subito la Scheda Tecnica della bottiglia.", "NUOVO", "27/12/2026 · 08:27"),
     ("🏷️", "Etichette PDF: ID Fisso & Foto Centrate", "Numerazione etichette fissa e immutabile basata sull'ID univoco del database (non cambia mai eliminando bottiglie) e foto ridimensionate e centrate nel box senza sbordi.", "NUOVO", "26/12/2026 · 18:54"),
     ("🌙", "Tema Dark Nativo & Contrasto Ottimizzato", "Tema scuro nativo su tutta l'app con contrasto potenziato su expander, avvisi, grafici e testi in grassetto per la massima leggibilità.", "NUOVO", "26/12/2026 · 18:26"),
     ("⚡", "Arricchimento IA in Blocco & Liste Rapide", "Filtra i vini senza note storiche o dati mancanti e completali con l'IA fino a 10 bottiglie alla volta in un clic; nuove liste PDF/WhatsApp Da stappare e Spesa.", "NUOVO", "26/12/2026 · 18:21"),
@@ -1949,7 +1949,7 @@ def page_admin_dashboard(tenant):
         c4.metric("📍 Sedi", len(db.get_sedi(tid)))
 
     # ── Alert Sotto-Scorta e Finestra di Maturazione ──────────────────
-    analytics.render_dashboard_alerts(vini, ACCENT)
+    analytics.render_dashboard_alerts(vini, ACCENT, on_open_scheda=dialog_scheda)
 
     st.markdown("---")
 
@@ -3192,10 +3192,14 @@ def page_sommelier_ai(tenant):
         with lt1:
             st.markdown(f"**⏳ Da stappare presto ({len(da_stappare)})**")
             if da_stappare:
-                for v_s in da_stappare[:6]:
+                for idx_s, v_s in enumerate(da_stappare[:6]):
                     vid_s = str(v_s.get("id", ""))[:8]
-                    id_s = f"`#{vid_s}` " if vid_s else ""
-                    st.caption(f"• {id_s}**{v_s.get('nome','')}** ({v_s.get('annata','')}) — entro {v_s.get('beva_a')} · {to_int(v_s.get('qta',0))} bott.")
+                    cs_id, cs_txt = st.columns([1.3, 4.5])
+                    with cs_id:
+                        if vid_s and st.button(f"🏷️ #{vid_s}", key=f"som_stappa_id_{vid_s}_{idx_s}", use_container_width=True, help="Apri Scheda Tecnica"):
+                            dialog_scheda(v_s)
+                    with cs_txt:
+                        st.caption(f"**{v_s.get('nome','')}** ({v_s.get('annata','')}) — entro {v_s.get('beva_a')} · {to_int(v_s.get('qta',0))} bott.")
                 if len(da_stappare) > 6:
                     st.caption(f"...e altre {len(da_stappare) - 6} etichette")
                 st.download_button(
