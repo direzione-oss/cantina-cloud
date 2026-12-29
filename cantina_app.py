@@ -653,6 +653,7 @@ def _banner_trial(user: dict):
 
 # Formato tupla: (icona, titolo, descrizione, tag, data_ora)
 NOVITA_PROGRAMMA = [
+    ("🔍", "Ricerca Libera Universale & Novità Interattive", "Nuova barra di ricerca libera sempre visibile in Dashboard e in I Miei Vini (cerca per nome, cantina, categoria, tipo, vitigno, annata, sede, canzone o #ID anche combinando più parole), più spunte sulle novità lette con tasto Accendi tutte.", "NUOVO", "29/12/2026 · 23:16"),
     ("🎵", "Retro Etichetta AI & Canzone YouTube", "Ora puoi caricare anche la foto del retro etichetta (con estrazione automatica dei dati da fronte + retro tramite IA) e abbinare a ogni bottiglia una canzone consigliata per la degustazione con link diretto YouTube.", "NUOVO", "29/12/2026 · 22:50"),
     ("🍷", "ID Etichetta Cliccabile in Finestra di Beva & Liste", "In Finestra di Beva — Da Stappare, Sotto-Scorta e nelle liste rapide il riferimento #ID è ora cliccabile per aprire subito la Scheda Tecnica della bottiglia.", "NUOVO", "27/12/2026 · 08:27"),
     ("🏷️", "Etichette PDF: ID Fisso & Foto Centrate", "Numerazione etichette fissa e immutabile basata sull'ID univoco del database (non cambia mai eliminando bottiglie) e foto ridimensionate e centrate nel box senza sbordi.", "NUOVO", "26/12/2026 · 18:54"),
@@ -2119,6 +2120,29 @@ def form_vino(tenant_id, tipo="vini", vino_esistente=None):
 # PAGINE ADMIN — CANTINA
 # ─────────────────────────────────────────────────────────────────────────────
 
+def _match_ricerca_libera(v: dict, query: str) -> bool:
+    """Ricerca libera multi-parola su tutti i campi della bottiglia (nome, cantina, tipo, vitigno, annata, sede, canzone, #ID, ecc.)."""
+    q = (query or "").strip().lower()
+    if not q:
+        return True
+    tokens = [t for t in q.split() if t]
+    if not tokens:
+        return True
+    vid = str(v.get("id") or "")
+    haystack = " ".join(
+        str(x or "") for x in (
+            f"#{vid}", vid,
+            v.get("nome"), v.get("azienda"), v.get("annata"),
+            v.get("tipo_cat"), v.get("tipo_vino"), v.get("vitigno"),
+            v.get("zucchero"), v.get("formato"), v.get("gradi"),
+            v.get("provenienza"), v.get("luogo"), v.get("collocazione"),
+            v.get("abbinamenti"), v.get("temperatura_servizio"),
+            v.get("note"), v.get("storia"), v.get("giudizio"), v.get("canzone"),
+        )
+    ).lower()
+    return all(tok in haystack for tok in tokens)
+
+
 def page_admin_dashboard(tenant):
     tid = tenant["id"]
     st.markdown(f"<h2 style='color:{ACCENT};'>📊 La Mia Cantina</h2>", unsafe_allow_html=True)
@@ -2140,6 +2164,67 @@ def page_admin_dashboard(tenant):
         c4.metric("💶 Valore Mignon", f"€ {vm:,.0f}")
     else:
         c4.metric("📍 Sedi", len(db.get_sedi(tid)))
+
+    # ── Ricerca libera rapida in Dashboard (vini + mignon) ────────────
+    st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
+    dash_q = st.text_input(
+        "🔍 Ricerca libera in cantina",
+        "",
+        key="dash_free_search",
+        placeholder="🔍 Cerca per nome, cantina, tipo (es. Rossi, Spumanti, Brut), vitigno, annata, sede, canzone o #ID...",
+    ).strip()
+    if dash_q:
+        res_vini = [
+            ("🍷", v) for v in vini
+            if v.get("nome", "").strip() and not str(v.get("nome", "")).startswith("[Sede:")
+            and _match_ricerca_libera(v, dash_q)
+        ]
+        res_mig = [
+            ("🥃", m) for m in mignon
+            if m.get("nome", "").strip() and _match_ricerca_libera(m, dash_q)
+        ]
+        risultati = res_vini + res_mig
+        if not risultati:
+            st.info(f"Nessuna bottiglia trovata per **{dash_q}**.")
+        else:
+            st.markdown(
+                f"<div style='font-size:0.88em;color:{ACCENT};font-weight:600;margin:4px 0 8px;'>"
+                f"🔎 {len(risultati)} {'risultato trovato' if len(risultati) == 1 else 'risultati trovati'} per “{_html.escape(dash_q)}”</div>",
+                unsafe_allow_html=True,
+            )
+            with st.container(border=True):
+                for idx_r, (ico, item) in enumerate(risultati[:30]):
+                    rc1, rc2 = st.columns([0.9, 5.1])
+                    vid_s = str(item.get("id", ""))[:8]
+                    with rc1:
+                        if st.button(f"#{vid_s}", key=f"dash_srch_open_{ico}_{item.get('id')}_{idx_r}", use_container_width=True, help="Apri Scheda Tecnica"):
+                            dialog_scheda(item)
+                    with rc2:
+                        q_it = to_int(item.get("qta", 0))
+                        cat_it = str(item.get("tipo_cat") or "").strip()
+                        tip_it = str(item.get("tipo_vino") or "").strip()
+                        meta_it = " · ".join(filter(None, [
+                            item.get("azienda", ""),
+                            item.get("annata", ""),
+                            cat_it,
+                            tip_it if tip_it and tip_it != cat_it else "",
+                            item.get("vitigno", ""),
+                            f"📍 {item.get('luogo')}" if item.get("luogo") else "",
+                        ]))
+                        q_badge = (
+                            f"<span style='color:#4ade80;font-weight:700;'>Qta: {q_it}</span>"
+                            if q_it > 0
+                            else "<span style='color:#f87171;font-weight:700;'>Terminata / Provati</span>"
+                        )
+                        st.markdown(
+                            f"<div style='padding-top:4px;line-height:1.35;'>"
+                            f"{ico} <b>{_html.escape(str(item.get('nome', '')))}</b> &nbsp; {q_badge}<br>"
+                            f"<span style='font-size:0.8em;color:{TEXT_MUTED};'>{_html.escape(meta_it)}</span>"
+                            f"</div>",
+                            unsafe_allow_html=True,
+                        )
+            if len(risultati) > 30:
+                st.caption(f"Mostrati i primi 30 di {len(risultati)} risultati. Aggiungi una parola per restringere la ricerca.")
 
     # ── Alert Sotto-Scorta e Finestra di Maturazione ──────────────────
     analytics.render_dashboard_alerts(vini, ACCENT, on_open_scheda=dialog_scheda)
@@ -2387,17 +2472,27 @@ def grid_vini(tenant, tipo="vini"):
             st.session_state.page = "sommelier_ai"
             st.rerun()
 
-        # Filtri e Aggiungi affiancati per tenere la barra superiore compatta
+        # Barra di ricerca libera sempre visibile (nome, cantina, tipo, vitigno, annata, sede, canzone, #ID...)
+        txt = st.text_input(
+            "🔍 Ricerca libera",
+            "",
+            key=f"free_search_{tipo}",
+            label_visibility="collapsed",
+            placeholder="🔍 Cerca liberamente per nome, cantina, tipo (es. Rossi, Brut, Metodo Classico), vitigno, annata, sede, canzone o #ID...",
+        ).strip()
+
+        # Filtri avanzati e Aggiungi affiancati per tenere la barra superiore compatta
         top_c1, top_c2 = st.columns(2)
         with top_c1:
-            with st.expander("🔍 Filtri e ricerca", expanded=False):
-                fc1,fc2 = st.columns(2)
-                txt = fc1.text_input("Cerca", "").lower()
+            with st.expander("⚙️ Filtri avanzati", expanded=False):
+                fc1, fc2 = st.columns(2)
                 luoghi = sorted(set(v.get("luogo","") for v in data if v.get("luogo")))
-                luogo_f = fc2.selectbox("📍 Sede", ["TUTTE", "⚠️ Nessuna sede"] + luoghi)
-                fc3,fc4 = st.columns(2)
+                luogo_f = fc1.selectbox("📍 Sede", ["TUTTE", "⚠️ Nessuna sede"] + luoghi)
                 cats = list(dict.fromkeys(CATEGORIE_BASE + [v.get("tipo_cat","") for v in data if v.get("tipo_cat") and v.get("tipo_cat") not in CATEGORIE_BASE]))
-                cat_f = fc3.selectbox("🏷️ Categoria", ["TUTTI", "⚠️ Nessuna categoria"] + cats)
+                cat_f = fc2.selectbox("🏷️ Categoria", ["TUTTI", "⚠️ Nessuna categoria"] + cats)
+                fc3, fc4 = st.columns(2)
+                tipi_disp = sorted(set(v.get("tipo_vino","") for v in data if v.get("tipo_vino")))
+                tipo_v_f = fc3.selectbox("🍷 Tipo vino", ["TUTTI"] + tipi_disp, key=f"flt_tipov_{tipo}")
                 formati = sorted(set(v.get("formato","") for v in data if v.get("formato")))
                 fmt_f = fc4.selectbox("🍾 Formato", ["TUTTI", "⚠️ Nessun formato"] + formati)
                 fc5, fc6 = st.columns(2)
@@ -2435,12 +2530,15 @@ def grid_vini(tenant, tipo="vini"):
         # Lista filtrata (calcolata qui per mostrare conteggio e paginazione nella barra fissa)
         vini_f = []
         for v in reversed(data):
-            if txt and not any(txt in str(val).lower() for val in v.values()): continue
+            if txt and not _match_ricerca_libera(v, txt): continue
 
             luogo_v = str(v.get("luogo") or "").strip()
             if luogo_f == "⚠️ Nessuna sede":
                 if luogo_v: continue
             elif luogo_f != "TUTTE" and luogo_v != luogo_f:
+                continue
+
+            if tipo_v_f != "TUTTI" and str(v.get("tipo_vino") or "").strip() != tipo_v_f:
                 continue
 
             fmt_v = str(v.get("formato") or "").strip()
@@ -2477,7 +2575,7 @@ def grid_vini(tenant, tipo="vini"):
         n_tot   = len(vini_f)
         n_pag   = max(1, (n_tot + PER_PAG - 1) // PER_PAG)
 
-        _filtro_key = f"{tipo}|{txt}|{luogo_f}|{cat_f}|{fmt_f}|{ai_f}|{storia_f}"
+        _filtro_key = f"{tipo}|{txt}|{luogo_f}|{cat_f}|{tipo_v_f}|{fmt_f}|{ai_f}|{storia_f}"
         if st.session_state.get("inv_tipo_key") != _filtro_key:
             st.session_state.inv_pagina  = 0
             st.session_state.inv_tipo_key = _filtro_key
