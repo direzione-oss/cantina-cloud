@@ -101,7 +101,8 @@ def _init_db():
             login_attempts INTEGER DEFAULT 0,
             login_blocked_until TEXT,
             stripe_customer_id TEXT DEFAULT '',
-            stripe_subscription_id TEXT DEFAULT ''
+            stripe_subscription_id TEXT DEFAULT '',
+            novita_lette TEXT DEFAULT '[]'
         );
 
         CREATE TABLE IF NOT EXISTS vini (
@@ -236,6 +237,7 @@ def _init_db():
         for col, cdef in (
             ("stripe_customer_id", "TEXT DEFAULT ''"),
             ("stripe_subscription_id", "TEXT DEFAULT ''"),
+            ("novita_lette", "TEXT DEFAULT '[]'"),
         ):
             _ensure_column(conn, "tenants", col, cdef)
 
@@ -558,7 +560,7 @@ TENANTS_COLS = {
     "nome", "email", "password_hash", "ruolo", "attivo", "piano",
     "portale_attivo", "portale_slug", "logo_url", "telefono", "note_admin",
     "sito_web", "trial_expires_at", "login_attempts", "login_blocked_until",
-    "stripe_customer_id", "stripe_subscription_id"
+    "stripe_customer_id", "stripe_subscription_id", "novita_lette"
 }
 
 
@@ -968,3 +970,29 @@ def count_etichette_attive(tenant_id: str) -> int:
             "SELECT COUNT(*) FROM vini WHERE tenant_id = ? AND tipo_cat != 'Provati' AND nome NOT LIKE '[Sede:%'",
             (tenant_id,)
         ).fetchone()[0]
+
+
+def get_novita_lette(tenant_id: str) -> list[str]:
+    if not tenant_id:
+        return []
+    with _get_conn() as conn:
+        row = conn.execute("SELECT novita_lette FROM tenants WHERE id = ?", (tenant_id,)).fetchone()
+        if not row or not row["novita_lette"]:
+            return []
+        try:
+            data = json.loads(row["novita_lette"])
+            return [str(x) for x in data] if isinstance(data, list) else []
+        except Exception:
+            return []
+
+
+def set_novita_lette(tenant_id: str, lette: list[str]):
+    if not tenant_id:
+        return
+    clean = sorted(set(str(x) for x in (lette or []) if x))
+    with _get_conn() as conn:
+        conn.execute(
+            "UPDATE tenants SET novita_lette = ? WHERE id = ?",
+            (json.dumps(clean, ensure_ascii=False), tenant_id)
+        )
+        conn.commit()

@@ -668,47 +668,120 @@ NOVITA_PROGRAMMA = [
 ]
 
 
-def _render_novita_html(cols_css: str = "repeat(2, minmax(0, 1fr))") -> str:
-    cards = []
-    for icon, titolo, desc, tag, data_ora in NOVITA_PROGRAMMA:
-        tag_bg = f"{PRIMARY}44" if tag == "NUOVO" else (f"{ACCENT}26" if tag == "AGGIORNATO" else "#14532d44")
-        tag_col = "#f8b4b4" if tag == "NUOVO" else (ACCENT if tag == "AGGIORNATO" else "#4ade80")
-        cards.append(
-            f'<div style="background:{CARD_BG};border:1px solid #2A2A2A;border-left:3px solid {PRIMARY};'
-            f'border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:6px;">'
+def _novita_id(titolo: str, data_ora: str) -> str:
+    return f"{data_ora}|{titolo}"
+
+
+def _render_novita_card_html(icon: str, titolo: str, desc: str, tag: str, data_ora: str, letta: bool = False) -> str:
+    if letta:
+        return (
+            f'<div style="background:#141414;border:1px solid #222222;border-left:3px solid #3A3A3A;'
+            f'border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:6px;'
+            f'opacity:0.42;filter:grayscale(65%);transition:all 0.2s ease;">'
             f'<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">'
-            f'<div style="font-weight:600;font-size:0.95em;color:{TEXT_MAIN};">{icon} {titolo}</div>'
+            f'<div style="font-weight:600;font-size:0.95em;color:#888888;text-decoration:line-through;">{icon} {titolo}</div>'
             f'<span style="font-size:0.68em;font-weight:700;letter-spacing:0.5px;padding:2px 8px;'
-            f'border-radius:999px;background:{tag_bg};color:{tag_col};white-space:nowrap;">{tag}</span>'
+            f'border-radius:999px;background:#262626;color:#888888;white-space:nowrap;">✓ LETTA</span>'
             f'</div>'
-            f'<div style="font-size:0.74em;color:{ACCENT};opacity:0.9;font-weight:500;">🕒 {data_ora}</div>'
-            f'<div style="font-size:0.83em;color:#BDB8B0;line-height:1.45;">{desc}</div>'
+            f'<div style="font-size:0.74em;color:#6E6A63;font-weight:500;">🕒 {data_ora}</div>'
+            f'<div style="font-size:0.83em;color:#7D7972;line-height:1.45;">{desc}</div>'
             f'</div>'
         )
+    tag_bg = f"{PRIMARY}44" if tag == "NUOVO" else (f"{ACCENT}26" if tag == "AGGIORNATO" else "#14532d44")
+    tag_col = "#f8b4b4" if tag == "NUOVO" else (ACCENT if tag == "AGGIORNATO" else "#4ade80")
     return (
-        f'<div style="display:grid;grid-template-columns:{cols_css};gap:12px;margin-top:12px;">'
-        + "".join(cards)
-        + "</div>"
+        f'<div style="background:{CARD_BG};border:1px solid #2A2A2A;border-left:3px solid {PRIMARY};'
+        f'border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:6px;'
+        f'box-shadow:0 2px 10px rgba(0,0,0,0.35);transition:all 0.2s ease;">'
+        f'<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">'
+        f'<div style="font-weight:600;font-size:0.95em;color:{TEXT_MAIN};">{icon} {titolo}</div>'
+        f'<span style="font-size:0.68em;font-weight:700;letter-spacing:0.5px;padding:2px 8px;'
+        f'border-radius:999px;background:{tag_bg};color:{tag_col};white-space:nowrap;">{tag}</span>'
+        f'</div>'
+        f'<div style="font-size:0.74em;color:{ACCENT};opacity:0.9;font-weight:500;">🕒 {data_ora}</div>'
+        f'<div style="font-size:0.83em;color:#BDB8B0;line-height:1.45;">{desc}</div>'
+        f'</div>'
     )
 
 
 def page_novita():
     u_cur = st.session_state.get("user") or {}
+    tid_nov = u_cur.get("id") or ""
     nome_u = _html.escape(str(u_cur.get("utente_nome") or u_cur.get("nome") or ""))
     saluto = f"Bentornato, {nome_u}" if nome_u else "Bentornato in CantinaPro"
     ultimo_agg = NOVITA_PROGRAMMA[0][4] if NOVITA_PROGRAMMA else ""
+
+    lette_set = set(db.get_novita_lette(tid_nov)) if tid_nov else set(st.session_state.get("novita_lette_local", []))
+    tutti_ids = [_novita_id(tit, dt) for _, tit, _, _, dt in NOVITA_PROGRAMMA]
+    n_tot = len(NOVITA_PROGRAMMA)
+    n_lette = sum(1 for nid in tutti_ids if nid in lette_set)
+    n_accese = n_tot - n_lette
+
     hero_html = (
         f'<div style="background:linear-gradient(135deg, {PRIMARY}33, #1A1A1A);border:1px solid {PRIMARY}55;'
-        f'border-radius:16px;padding:22px 26px;margin-bottom:18px;">'
+        f'border-radius:16px;padding:22px 26px;margin-bottom:14px;">'
         f'<div style="font-size:0.78em;font-weight:700;letter-spacing:1.2px;color:{ACCENT};text-transform:uppercase;">'
         f'✨ Aggiornamento CantinaPro · Versione 2.7 · Ultimo rilascio: {ultimo_agg}</div>'
         f'<h2 style="margin:6px 0 6px;color:{TEXT_MAIN};">{saluto} — Ultime Novità Implementate</h2>'
         f'<div style="color:#CCCCCC;font-size:0.92em;">'
-        f'Ecco tutte le nuove funzionalità appena rilasciate sul tuo gestionale CantinaPro su server VPS dedicato.'
+        f'Spunta le novità già lette per spegnerle e tenere in evidenza solo ciò che non hai ancora visto.'
         f'</div></div>'
     )
     st.markdown(hero_html, unsafe_allow_html=True)
-    st.markdown(_render_novita_html("repeat(auto-fit, minmax(280px, 1fr))"), unsafe_allow_html=True)
+
+    # Barra di controllo stato novità + tasto Accendi tutte
+    tb1, tb2, tb3 = st.columns([2.2, 1.1, 1.1])
+    with tb1:
+        stato_txt = (
+            f"💡 **{n_accese}** {'novità da leggere' if n_accese == 1 else 'novità da leggere'} · ✓ **{n_lette}** lette su {n_tot}"
+            if n_accese > 0
+            else f"✅ **Tutte le {n_tot} novità sono state lette!**"
+        )
+        st.markdown(f"<div style='padding-top:8px;font-size:0.92em;color:{TEXT_MAIN};'>{stato_txt}</div>", unsafe_allow_html=True)
+    with tb2:
+        if st.button("💡 Accendi tutte", use_container_width=True, key="novita_accendi_tutte", disabled=(n_lette == 0)):
+            if tid_nov:
+                db.set_novita_lette(tid_nov, [])
+            st.session_state["novita_lette_local"] = []
+            for idx_n in range(n_tot):
+                st.session_state[f"nov_chk_{idx_n}"] = False
+            st.rerun()
+    with tb3:
+        if st.button("✓ Segna tutte lette", use_container_width=True, key="novita_spegni_tutte", disabled=(n_accese == 0)):
+            if tid_nov:
+                db.set_novita_lette(tid_nov, tutti_ids)
+            st.session_state["novita_lette_local"] = list(tutti_ids)
+            for idx_n in range(n_tot):
+                st.session_state[f"nov_chk_{idx_n}"] = True
+            st.rerun()
+
+    # Griglia a 2 colonne con spunta "Letta" su ogni novità
+    cols_n = st.columns(2)
+    changed = False
+    new_lette = set(lette_set)
+    for idx_n, (icon, titolo, desc, tag, data_ora) in enumerate(NOVITA_PROGRAMMA):
+        nid = _novita_id(titolo, data_ora)
+        is_letta = nid in lette_set
+        with cols_n[idx_n % 2]:
+            st.markdown(_render_novita_card_html(icon, titolo, desc, tag, data_ora, letta=is_letta), unsafe_allow_html=True)
+            chk_val = st.checkbox(
+                "✓ Letta (spenta)" if is_letta else "Segna come letta",
+                value=is_letta,
+                key=f"nov_chk_{idx_n}",
+            )
+            if chk_val != is_letta:
+                if chk_val:
+                    new_lette.add(nid)
+                else:
+                    new_lette.discard(nid)
+                changed = True
+            st.markdown("<div style='height:6px;'></div>", unsafe_allow_html=True)
+
+    if changed:
+        if tid_nov:
+            db.set_novita_lette(tid_nov, list(new_lette))
+        st.session_state["novita_lette_local"] = list(new_lette)
+        st.rerun()
 
     st.markdown("<div style='height:18px;'></div>", unsafe_allow_html=True)
     is_sa_root = (st.session_state.get("ruolo") == "superadmin" and not st.session_state.get("tenant_view"))
