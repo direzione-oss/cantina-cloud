@@ -30,6 +30,8 @@ EXPORT_HEADERS = [
     ("temperatura_servizio", "Temp. Servizio"),
     ("abbinamenti", "Abbinamenti"),
     ("provenienza", "Provenienza / Fonte"),
+    ("canzone", "Canzone Degustazione"),
+    ("youtube_url", "Link YouTube"),
     ("note", "Note"),
     ("giudizio", "Giudizio"),
 ]
@@ -56,6 +58,8 @@ COL_ALIASES = {
     "temperatura_servizio": ["temp. servizio", "temperatura", "temperatura_servizio", "servizio"],
     "abbinamenti": ["abbinamenti", "abbinamento", "pairing"],
     "provenienza": ["provenienza", "provenienza / fonte", "regione", "fonte", "regalo"],
+    "canzone": ["canzone", "canzone degustazione", "musica", "brano", "song"],
+    "youtube_url": ["youtube", "link youtube", "youtube_url", "url youtube"],
     "note": ["note", "descrizione", "commenti"],
     "giudizio": ["giudizio", "voto", "recensione"],
 }
@@ -144,7 +148,7 @@ def export_template_excel() -> bytes:
         "Barolo DOCG Cannubi", "Marchesi di Barolo", "2019", "Rossi", "Nebbiolo",
         "Fermo", "N.S.", "14.5", "0.75 L (Standard)", "Casa Principale", "Scaffale A1",
         6, 2, 48.0, 95.0, 2024, 2034, "18 °C", "Brasati, selvaggina, formaggi stagionati",
-        "Piemonte", "Ottima annata", ""
+        "Piemonte", "Paolo Conte - Via con me", "https://www.youtube.com/results?search_query=Paolo+Conte+Via+con+me", "Ottima annata", ""
     ])
     _autofit(ws)
     buf = BytesIO()
@@ -239,6 +243,8 @@ def parse_import_file(uploaded_file) -> tuple[list[dict], str | None]:
             "temperatura_servizio": "",
             "abbinamenti": "",
             "provenienza": "",
+            "canzone": "",
+            "youtube_url": "",
             "note": "",
             "giudizio": "",
         }

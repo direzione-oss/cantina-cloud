@@ -7,6 +7,7 @@ import os
 import re
 import json
 import base64
+import urllib.parse
 import urllib.request
 import urllib.error
 from io import BytesIO
@@ -14,7 +15,9 @@ from PIL import Image, ImageOps
 import streamlit as st
 
 
-PROMPT_ETICHETTA = """Sei un sommelier esperto. Analizza l'immagine di questa etichetta di vino/distillato e restituisci SOLO un oggetto JSON valido (senza markdown, senza ```json) con questi campi esatti:
+PROMPT_ETICHETTA = """Sei un sommelier esperto e appassionato di musica. Analizza attentamente le immagini fornite di questa bottiglia di vino/distillato (etichetta frontale e/o retro-etichetta).
+Se sono presenti due immagini, integra le informazioni di ENTRAMBE le etichette (sul retro si trovano spesso vitigno, gradazione alcolica, formato, temperatura di servizio, abbinamenti, denominazione, note di degustazione e storia della cantina).
+Restituisci SOLO un oggetto JSON valido (senza markdown, senza ```json) con questi campi esatti:
 {
   "nome": "Nome del vino o denominazione principale (es. Barolo DOCG Cannubi)",
   "azienda": "Nome della cantina / produttore",
@@ -30,12 +33,24 @@ PROMPT_ETICHETTA = """Sei un sommelier esperto. Analizza l'immagine di questa et
   "abbinamenti": "2-3 abbinamenti gastronomici brevi separati da virgola",
   "beva_da": 2024,
   "beva_a": 2032,
-  "note": "Breve nota degustativa (max 1 frase)",
+  "note": "Breve nota degustativa e dettagli utili letti anche dal retro etichetta (max 2 frasi)",
   "storia": "Breve storia e curiosità sulla cantina, sul territorio o su questo vino (2-3 frasi coinvolgenti per l'ospite, in italiano)",
+  "canzone": "Artista - Titolo di una canzone famosa e reale che si abbina perfettamente all'atmosfera e al territorio di degustazione di questo vino (es. Paolo Conte - Via con me)",
   "prezzo_indicativo": 25.0
 }
 Per prezzo_indicativo inserisci il prezzo medio indicativo in euro in enoteca/online per questo formato (solo numero, oppure 0 se non determinabile).
 Se un campo non è leggibile o determinabile, usa stringa vuota "" (o null per beva_da/beva_a, 0 per prezzo_indicativo)."""
+
+
+def build_youtube_url(canzone: str, raw_url: str = "") -> str:
+    """Restituisce un link YouTube valido: mantiene un URL YouTube esplicito o genera la ricerca ufficiale."""
+    u = str(raw_url or "").strip()
+    if u.startswith(("https://www.youtube.com/", "https://youtube.com/", "https://m.youtube.com/", "https://youtu.be/", "http://www.youtube.com/", "http://youtu.be/")):
+        return u
+    c = str(canzone or "").strip()
+    if not c:
+        return ""
+    return f"https://www.youtube.com/results?search_query={urllib.parse.quote_plus(c)}"
 
 
 def _get_key(name: str) -> str:
@@ -77,19 +92,15 @@ def _extract_json(raw_text: str) -> dict:
     return json.loads(txt)
 
 
-def _call_gemini(b64_img: str, api_key: str) -> dict:
+def _call_gemini(b64_imgs: list[str], api_key: str) -> dict:
     last_err = None
+    parts = [{"text": PROMPT_ETICHETTA}]
+    for b64_img in b64_imgs:
+        parts.append({"inline_data": {"mime_type": "image/jpeg", "data": b64_img}})
     for model in ("gemini-flash-latest", "gemini-3-flash-preview", "gemini-flash-lite-latest"):
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
         payload = {
-            "contents": [
-                {
-                    "parts": [
-                        {"text": PROMPT_ETICHETTA},
-                        {"inline_data": {"mime_type": "image/jpeg", "data": b64_img}},
-                    ]
-                }
-            ],
+            "contents": [{"parts": parts}],
             "generationConfig": {
                 "temperature": 0.1,
                 "responseMimeType": "application/json",
@@ -102,7 +113,7 @@ def _call_gemini(b64_img: str, api_key: str) -> dict:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=30) as resp:
+            with urllib.request.urlopen(req, timeout=35) as resp:
                 body = json.loads(resp.read().decode("utf-8"))
             text = body["candidates"][0]["content"]["parts"][0]["text"]
             return _extract_json(text)
@@ -119,8 +130,11 @@ def _call_gemini(b64_img: str, api_key: str) -> dict:
     raise RuntimeError(f"Gemini Vision errore: {last_err}")
 
 
-def _call_openai(b64_img: str, api_key: str) -> dict:
+def _call_openai(b64_imgs: list[str], api_key: str) -> dict:
     url = "https://api.openai.com/v1/chat/completions"
+    content = [{"type": "text", "text": PROMPT_ETICHETTA}]
+    for b64_img in b64_imgs:
+        content.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64_img}"}})
     payload = {
         "model": "gpt-4o-mini",
         "temperature": 0.1,
@@ -128,13 +142,7 @@ def _call_openai(b64_img: str, api_key: str) -> dict:
         "messages": [
             {
                 "role": "user",
-                "content": [
-                    {"type": "text", "text": PROMPT_ETICHETTA},
-                    {
-                        "type": "image_url",
-                        "image_url": {"url": f"data:image/jpeg;base64,{b64_img}"},
-                    },
-                ],
+                "content": content,
             }
         ],
     }
@@ -147,14 +155,14 @@ def _call_openai(b64_img: str, api_key: str) -> dict:
         },
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=25) as resp:
+    with urllib.request.urlopen(req, timeout=30) as resp:
         body = json.loads(resp.read().decode("utf-8"))
     text = body["choices"][0]["message"]["content"]
     return _extract_json(text)
 
 
-def analizza_etichetta(image_bytes: bytes) -> tuple[dict | None, str | None]:
-    """Analizza una foto etichetta e ritorna (dati_dict, errore_str)."""
+def analizza_etichetta(image_bytes: bytes | None = None, back_image_bytes: bytes | None = None) -> tuple[dict | None, str | None]:
+    """Analizza una o due foto etichetta (fronte e/o retro) e ritorna (dati_dict, errore_str)."""
     gemini_key = _get_key("GEMINI_API_KEY")
     openai_key = _get_key("OPENAI_API_KEY")
     if not gemini_key and not openai_key:
@@ -162,12 +170,18 @@ def analizza_etichetta(image_bytes: bytes) -> tuple[dict | None, str | None]:
             None,
             "Chiave AI non configurata. Imposta la variabile d'ambiente `GEMINI_API_KEY` (o `OPENAI_API_KEY`) su Coolify.",
         )
+    if not image_bytes and not back_image_bytes:
+        return None, "Carica almeno una foto (fronte o retro etichetta)."
     try:
-        b64_img = _prepare_jpeg_b64(image_bytes)
+        b64_imgs = []
+        if image_bytes:
+            b64_imgs.append(_prepare_jpeg_b64(image_bytes))
+        if back_image_bytes:
+            b64_imgs.append(_prepare_jpeg_b64(back_image_bytes))
         if gemini_key:
-            data = _call_gemini(b64_img, gemini_key)
+            data = _call_gemini(b64_imgs, gemini_key)
         else:
-            data = _call_openai(b64_img, openai_key)
+            data = _call_openai(b64_imgs, openai_key)
 
         # Normalizzazione sicura
         def _clean_int(val):
@@ -193,6 +207,7 @@ def analizza_etichetta(image_bytes: bytes) -> tuple[dict | None, str | None]:
             except Exception:
                 return 0.0
 
+        canzone_clean = str(data.get("canzone") or "").strip()
         cleaned = {
             "nome": str(data.get("nome") or "").strip(),
             "azienda": str(data.get("azienda") or "").strip(),
@@ -210,6 +225,8 @@ def analizza_etichetta(image_bytes: bytes) -> tuple[dict | None, str | None]:
             "beva_a": _clean_int(data.get("beva_a")),
             "note": str(data.get("note") or "").strip(),
             "storia": str(data.get("storia") or "").strip(),
+            "canzone": canzone_clean,
+            "youtube_url": build_youtube_url(canzone_clean, str(data.get("youtube_url") or "")),
             "prezzo_indicativo": _clean_price(data.get("prezzo_indicativo")),
         }
         return cleaned, None
@@ -217,9 +234,9 @@ def analizza_etichetta(image_bytes: bytes) -> tuple[dict | None, str | None]:
         return None, f"Impossibile analizzare l'etichetta: {e}"
 
 
-def analizza_etichetta_safe(filename: str, image_bytes: bytes) -> dict:
+def analizza_etichetta_safe(filename: str, image_bytes: bytes, back_image_bytes: bytes | None = None) -> dict:
     """Wrapper thread-safe per analisi batch: non solleva mai eccezioni."""
-    dati, err = analizza_etichetta(image_bytes)
+    dati, err = analizza_etichetta(image_bytes, back_image_bytes=back_image_bytes)
     if dati:
         return {
             "filename": filename,
@@ -248,6 +265,8 @@ def analizza_etichetta_safe(filename: str, image_bytes: bytes) -> dict:
             "beva_a": None,
             "note": "",
             "storia": "",
+            "canzone": "",
+            "youtube_url": "",
             "prezzo_indicativo": 0.0,
         },
         "errore": err or "Errore sconosciuto",
@@ -255,8 +274,8 @@ def analizza_etichetta_safe(filename: str, image_bytes: bytes) -> dict:
     }
 
 
-PROMPT_COMPLETA_VINO = """Sei un sommelier esperto con conoscenza approfondita di vini, cantine, denominazioni DOC/DOCG/IGT e distillati italiani e internazionali.
-Ti fornisco i dati attualmente presenti di una bottiglia (ed eventualmente la sua foto). Cerca le informazioni enologiche più accurate su questo vino e restituisci SOLO un oggetto JSON valido (senza markdown, senza ```json) con questi campi esatti:
+PROMPT_COMPLETA_VINO = """Sei un sommelier esperto e appassionato di musica con conoscenza approfondita di vini, cantine, denominazioni DOC/DOCG/IGT e distillati italiani e internazionali.
+Ti fornisco i dati attualmente presenti di una bottiglia (ed eventualmente le foto dell'etichetta frontale e/o della retro-etichetta). Leggi attentamente tutte le informazioni visibili anche sulla retro-etichetta e cerca le informazioni enologiche più accurate su questo vino. Restituisci SOLO un oggetto JSON valido (senza markdown, senza ```json) con questi campi esatti:
 {
   "azienda": "Nome della cantina / produttore",
   "annata": "Anno a 4 cifre solo se certo o leggibile dalla foto, altrimenti stringa vuota",
@@ -271,8 +290,9 @@ Ti fornisco i dati attualmente presenti di una bottiglia (ed eventualmente la su
   "abbinamenti": "2-3 abbinamenti gastronomici brevi separati da virgola",
   "beva_da": 2024,
   "beva_a": 2032,
-  "note": "Breve nota degustativa e profilo organolettico (max 2 frasi, in italiano)",
+  "note": "Breve nota degustativa e profilo organolettico integrando eventuali info lette dal retro etichetta (max 2 frasi, in italiano)",
   "storia": "Storia della cantina, del territorio e/o curiosità storiche su questo specifico vino recuperate da fonti affidabili (2-4 frasi coinvolgenti per gli ospiti, in italiano)",
+  "canzone": "Artista - Titolo di una canzone famosa e reale che si abbina perfettamente alla degustazione di questo vino (es. Lucio Dalla - Caruso)",
   "prezzo_indicativo": 25.0
 }
 Per prezzo_indicativo cerca il prezzo medio indicativo in euro in enoteca/online in Italia per questo vino e annata (solo numero, es. 28.5, oppure 0 se non trovabile).
@@ -324,8 +344,8 @@ def _call_gemini_parts(parts: list, api_key: str, use_search: bool = False) -> d
     raise RuntimeError(f"Gemini errore: {last_err}")
 
 
-def completa_dati_vino(vino: dict, image_bytes: bytes | None = None) -> tuple[dict | None, str | None]:
-    """Cerca informazioni enologiche su un vino esistente per compilare i campi mancanti."""
+def completa_dati_vino(vino: dict, image_bytes: bytes | None = None, back_image_bytes: bytes | None = None) -> tuple[dict | None, str | None]:
+    """Cerca informazioni enologiche su un vino esistente (usando anche fronte e/o retro etichetta) per compilare i campi mancanti."""
     gemini_key = _get_key("GEMINI_API_KEY")
     openai_key = _get_key("OPENAI_API_KEY")
     if not gemini_key and not openai_key:
@@ -337,7 +357,7 @@ def completa_dati_vino(vino: dict, image_bytes: bytes | None = None) -> tuple[di
     nome = str(vino.get("nome") or "").strip()
     azienda = str(vino.get("azienda") or "").strip()
     annata = str(vino.get("annata") or "").strip()
-    if not nome and not azienda and not image_bytes:
+    if not nome and not azienda and not image_bytes and not back_image_bytes:
         return None, "Inserisci almeno il Nome o la Cantina prima di cercare con l'IA."
 
     info_lines = [
@@ -352,15 +372,19 @@ def completa_dati_vino(vino: dict, image_bytes: bytes | None = None) -> tuple[di
     prompt_finale = f"{PROMPT_COMPLETA_VINO}\n\nDati attualmente presenti della bottiglia:\n{scheda_txt}"
 
     try:
-        b64_img = _prepare_jpeg_b64(image_bytes) if image_bytes else None
+        b64_imgs = []
+        if image_bytes:
+            b64_imgs.append(_prepare_jpeg_b64(image_bytes))
+        if back_image_bytes:
+            b64_imgs.append(_prepare_jpeg_b64(back_image_bytes))
         if gemini_key:
             parts = [{"text": prompt_finale}]
-            if b64_img:
+            for b64_img in b64_imgs:
                 parts.append({"inline_data": {"mime_type": "image/jpeg", "data": b64_img}})
             data = _call_gemini_parts(parts, gemini_key, use_search=True)
         else:
             content = [{"type": "text", "text": prompt_finale}]
-            if b64_img:
+            for b64_img in b64_imgs:
                 content.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64_img}"}})
             url = "https://api.openai.com/v1/chat/completions"
             payload = {
@@ -402,6 +426,7 @@ def completa_dati_vino(vino: dict, image_bytes: bytes | None = None) -> tuple[di
             except Exception:
                 return 0.0
 
+        canzone_clean = str(data.get("canzone") or "").strip()
         cleaned = {
             "azienda": str(data.get("azienda") or "").strip(),
             "annata": str(data.get("annata") or "").strip(),
@@ -418,6 +443,8 @@ def completa_dati_vino(vino: dict, image_bytes: bytes | None = None) -> tuple[di
             "beva_a": _clean_int(data.get("beva_a")),
             "note": str(data.get("note") or "").strip(),
             "storia": str(data.get("storia") or "").strip(),
+            "canzone": canzone_clean,
+            "youtube_url": build_youtube_url(canzone_clean, str(data.get("youtube_url") or "")),
             "prezzo_indicativo": _clean_price(data.get("prezzo_indicativo")),
         }
         return cleaned, None

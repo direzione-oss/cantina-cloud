@@ -653,6 +653,7 @@ def _banner_trial(user: dict):
 
 # Formato tupla: (icona, titolo, descrizione, tag, data_ora)
 NOVITA_PROGRAMMA = [
+    ("🎵", "Retro Etichetta AI & Canzone YouTube", "Ora puoi caricare anche la foto del retro etichetta (con estrazione automatica dei dati da fronte + retro tramite IA) e abbinare a ogni bottiglia una canzone consigliata per la degustazione con link diretto YouTube.", "NUOVO", "29/12/2026 · 22:50"),
     ("🍷", "ID Etichetta Cliccabile in Finestra di Beva & Liste", "In Finestra di Beva — Da Stappare, Sotto-Scorta e nelle liste rapide il riferimento #ID è ora cliccabile per aprire subito la Scheda Tecnica della bottiglia.", "NUOVO", "27/12/2026 · 08:27"),
     ("🏷️", "Etichette PDF: ID Fisso & Foto Centrate", "Numerazione etichette fissa e immutabile basata sull'ID univoco del database (non cambia mai eliminando bottiglie) e foto ridimensionate e centrate nel box senza sbordi.", "NUOVO", "26/12/2026 · 18:54"),
     ("🌙", "Tema Dark Nativo & Contrasto Ottimizzato", "Tema scuro nativo su tutta l'app con contrasto potenziato su expander, avvisi, grafici e testi in grassetto per la massima leggibilità.", "NUOVO", "26/12/2026 · 18:26"),
@@ -871,9 +872,11 @@ def salva_img_cloud(uploaded_file, folder: str) -> str:
         return ""
 
 
-def ruota_foto_vino(v: dict, gradi: int, tipo: str | None = None) -> bool:
-    """Ruota la foto di un vino/mignon (gradi: +90=SX, -90=DX), salva un nuovo file (cache-busting) e aggiorna il DB."""
-    foto_url = str(v.get("foto_url") or "").strip()
+def ruota_foto_vino(v: dict, gradi: int, tipo: str | None = None, field: str = "foto_url") -> bool:
+    """Ruota la foto (fronte o retro) di un vino/mignon (gradi: +90=SX, -90=DX), salva un nuovo file (cache-busting) e aggiorna il DB."""
+    if field not in ("foto_url", "foto_retro_url"):
+        field = "foto_url"
+    foto_url = str(v.get(field) or "").strip()
     if not foto_url:
         return False
     try:
@@ -909,9 +912,9 @@ def ruota_foto_vino(v: dict, gradi: int, tipo: str | None = None) -> bool:
 
         tid = v.get("tenant_id") or (st.session_state.get("tenant_view") or st.session_state.get("user") or {}).get("id")
         if tipo == "mignon":
-            db.update_mignon(v["id"], tid, {"foto_url": new_url})
+            db.update_mignon(v["id"], tid, {field: new_url})
         else:
-            db.update_vino(v["id"], tid, {"foto_url": new_url})
+            db.update_vino(v["id"], tid, {field: new_url})
 
         # Rimuove la vecchia foto locale per non lasciare file orfani
         if local_path and os.path.isfile(local_path):
@@ -920,7 +923,7 @@ def ruota_foto_vino(v: dict, gradi: int, tipo: str | None = None) -> bool:
             except Exception:
                 pass
 
-        v["foto_url"] = new_url
+        v[field] = new_url
         _clear_data_caches()
         return True
     except Exception as e:
@@ -1518,14 +1521,46 @@ def page_superadmin_settings():
 def dialog_scheda(v):
     c1, c2 = st.columns([1, 1.5])
     with c1:
-        if v.get("foto_url"):
+        has_front = bool(v.get("foto_url"))
+        has_back = bool(v.get("foto_retro_url"))
+        if has_front and has_back:
+            tf, tb = st.tabs(["📸 Fronte", "🔄 Retro"])
+            with tf:
+                st.image(v["foto_url"], use_container_width=True)
+                rc1, rc2 = st.columns(2)
+                if rc1.button("↺ SX 90°", key=f"dlg_rot_sx_{v.get('id')}", use_container_width=True):
+                    if ruota_foto_vino(v, 90, field="foto_url"):
+                        st.rerun()
+                if rc2.button("↻ DX 90°", key=f"dlg_rot_dx_{v.get('id')}", use_container_width=True):
+                    if ruota_foto_vino(v, -90, field="foto_url"):
+                        st.rerun()
+            with tb:
+                st.image(v["foto_retro_url"], use_container_width=True)
+                rb1, rb2 = st.columns(2)
+                if rb1.button("↺ SX 90°", key=f"dlg_rot_bsx_{v.get('id')}", use_container_width=True):
+                    if ruota_foto_vino(v, 90, field="foto_retro_url"):
+                        st.rerun()
+                if rb2.button("↻ DX 90°", key=f"dlg_rot_bdx_{v.get('id')}", use_container_width=True):
+                    if ruota_foto_vino(v, -90, field="foto_retro_url"):
+                        st.rerun()
+        elif has_front:
             st.image(v["foto_url"], use_container_width=True)
             rc1, rc2 = st.columns(2)
             if rc1.button("↺ SX 90°", key=f"dlg_rot_sx_{v.get('id')}", use_container_width=True):
-                if ruota_foto_vino(v, 90):
+                if ruota_foto_vino(v, 90, field="foto_url"):
                     st.rerun()
             if rc2.button("↻ DX 90°", key=f"dlg_rot_dx_{v.get('id')}", use_container_width=True):
-                if ruota_foto_vino(v, -90):
+                if ruota_foto_vino(v, -90, field="foto_url"):
+                    st.rerun()
+        elif has_back:
+            st.caption("🔄 Etichetta Retro")
+            st.image(v["foto_retro_url"], use_container_width=True)
+            rb1, rb2 = st.columns(2)
+            if rb1.button("↺ SX 90°", key=f"dlg_rot_bsx_{v.get('id')}", use_container_width=True):
+                if ruota_foto_vino(v, 90, field="foto_retro_url"):
+                    st.rerun()
+            if rb2.button("↻ DX 90°", key=f"dlg_rot_bdx_{v.get('id')}", use_container_width=True):
+                if ruota_foto_vino(v, -90, field="foto_retro_url"):
                     st.rerun()
         else:
             st.markdown("<div style='text-align:center;padding:40px;color:#666;font-size:2em;'>📷</div>", unsafe_allow_html=True)
@@ -1563,6 +1598,25 @@ def dialog_scheda(v):
             + (r("🎁", "Fonte", prov) if prov else "")
         )
         st.markdown(f'<div style="padding:4px 0;">{html}</div>', unsafe_allow_html=True)
+
+    canzone_v = str(v.get("canzone") or "").strip()
+    yt_v = ai_scanner.build_youtube_url(canzone_v, str(v.get("youtube_url") or ""))
+    if canzone_v or yt_v:
+        st.divider()
+        btn_yt = (
+            f'<a href="{_html.escape(yt_v, quote=True)}" target="_blank" '
+            f'style="display:inline-block;margin-top:8px;background:#CC0000;color:#FFFFFF !important;'
+            f'padding:6px 14px;border-radius:8px;text-decoration:none;font-weight:700;font-size:0.85em;">'
+            f'▶️ Ascolta su YouTube</a>'
+        ) if yt_v else ""
+        st.markdown(
+            f'<div style="background:linear-gradient(135deg,#1D1418 0%,#181818 100%);'
+            f'border:1px solid #C9A84C55;border-radius:10px;padding:12px 14px;">'
+            f'<span style="color:#C9A84C;font-weight:700;font-size:0.8em;letter-spacing:0.5px;">🎵 COLONNA SONORA PER LA DEGUSTAZIONE</span><br>'
+            f'<span style="color:#F0EDE8;font-size:1.02em;font-weight:600;">{_html.escape(canzone_v or "Brano consigliato")}</span><br>'
+            f'{btn_yt}</div>',
+            unsafe_allow_html=True,
+        )
 
     if v.get("note") or v.get("giudizio") or v.get("storia"):
         st.divider()
@@ -1607,17 +1661,18 @@ def dialog_delete(v, tipo):
     if c1.button("✖ Annulla", use_container_width=True, type="secondary"):
         st.rerun()
     if c2.button("🗑️ Elimina definitivamente", use_container_width=True, type="primary"):
-        # Pulizia foto orfana dallo storage
-        foto_url = v.get("foto_url", "")
-        if foto_url:
-            try:
-                for marker in ("/cantina-images/", "/app/static/"):
-                    if marker in foto_url:
-                        path = foto_url.split(marker)[1].split("?")[0]
-                        db.get_sb().storage.from_("cantina-images").remove([path])
-                        break
-            except Exception:
-                pass
+        # Pulizia foto orfane (fronte e retro) dallo storage
+        for _fk in ("foto_url", "foto_retro_url"):
+            _furl = v.get(_fk, "")
+            if _furl:
+                try:
+                    for marker in ("/cantina-images/", "/app/static/"):
+                        if marker in _furl:
+                            path = _furl.split(marker)[1].split("?")[0]
+                            db.get_sb().storage.from_("cantina-images").remove([path])
+                            break
+                except Exception:
+                    pass
         q_del = to_int(v.get("qta", 0))
         if tipo == "vini":
             db.delete_vino(v["id"], v.get("tenant_id", ""))
@@ -1664,15 +1719,21 @@ def form_vino(tenant_id, tipo="vini", vino_esistente=None):
     if not is_edit and tipo == "vini":
         with st.container():
             if can_ai_form:
-                st.markdown(f"<div style='font-size:0.88em;font-weight:600;color:{ACCENT};margin-bottom:4px;'>✨ Compilazione Rapida AI da Etichetta</div>", unsafe_allow_html=True)
-                ai_c1, ai_c2 = st.columns([2, 1])
-                ai_file = ai_c1.file_uploader("Carica o scatta foto etichetta per estrarre i dati con AI", type=["jpg", "jpeg", "png"], key=f"ai_up_{tipo}")
-                if ai_c2.button("✨ Analizza con AI", key=f"ai_btn_{tipo}", use_container_width=True, disabled=(ai_file is None)):
-                    with st.spinner("🔍 Lettura etichetta in corso..."):
-                        dati_ai, err_ai = ai_scanner.analizza_etichetta(ai_file.getvalue())
+                st.markdown(f"<div style='font-size:0.88em;font-weight:600;color:{ACCENT};margin-bottom:4px;'>✨ Compilazione Rapida AI da Etichetta (Fronte e/o Retro)</div>", unsafe_allow_html=True)
+                ai_c1, ai_c2, ai_c3 = st.columns([2, 2, 1.3])
+                ai_file = ai_c1.file_uploader("📸 Etichetta Fronte", type=["jpg", "jpeg", "png"], key=f"ai_up_{tipo}")
+                ai_file_retro = ai_c2.file_uploader("🔄 Etichetta Retro (opzionale)", type=["jpg", "jpeg", "png"], key=f"ai_up_retro_{tipo}")
+                if ai_c3.button("✨ Analizza con AI", key=f"ai_btn_{tipo}", use_container_width=True, disabled=(ai_file is None and ai_file_retro is None)):
+                    with st.spinner("🔍 Lettura etichetta (fronte/retro) in corso..."):
+                        f_bytes = ai_file.getvalue() if ai_file else None
+                        b_bytes = ai_file_retro.getvalue() if ai_file_retro else None
+                        dati_ai, err_ai = ai_scanner.analizza_etichetta(f_bytes, back_image_bytes=b_bytes)
                     if dati_ai:
                         st.session_state[ai_state_key] = dati_ai
-                        st.session_state[f"{ai_state_key}_bytes"] = ai_file.getvalue()
+                        if f_bytes:
+                            st.session_state[f"{ai_state_key}_bytes"] = f_bytes
+                        if b_bytes:
+                            st.session_state[f"{ai_state_key}_back_bytes"] = b_bytes
                         st.success("✅ Etichetta letta! Controlla i campi precompilati qui sotto e clicca INSERISCI.")
                     else:
                         st.warning(err_ai)
@@ -1680,25 +1741,49 @@ def form_vino(tenant_id, tipo="vini", vino_esistente=None):
                 st.caption("✨ *AI Scan Etichetta disponibile dal piano **Pro** (sezione Abbonamento).*")
 
     if is_edit:
-        # Anteprima foto + rotazione rapida (fuori dallo st.form per click immediato)
-        if v.get("foto_url"):
-            p_img, p_act = st.columns([1, 3])
-            with p_img:
-                st.image(v["foto_url"], width=110)
-            with p_act:
-                st.markdown(f"<div style='font-size:0.84em;color:{TEXT_MUTED};margin-bottom:6px;'>📸 Foto attuale — ruota se storta</div>", unsafe_allow_html=True)
-                rb1, rb2 = st.columns(2)
-                if rb1.button("↺ Ruota SX 90°", key=f"edit_rot_sx_{tipo}_{v.get('id')}", use_container_width=True):
-                    if ruota_foto_vino(v, 90, tipo=tipo):
-                        st.rerun()
-                if rb2.button("↻ Ruota DX 90°", key=f"edit_rot_dx_{tipo}_{v.get('id')}", use_container_width=True):
-                    if ruota_foto_vino(v, -90, tipo=tipo):
-                        st.rerun()
+        # Anteprima foto fronte & retro + rotazione rapida (fuori dallo st.form per click immediato)
+        if v.get("foto_url") or v.get("foto_retro_url"):
+            fc_front, fc_back = st.columns(2)
+            with fc_front:
+                if v.get("foto_url"):
+                    p_img, p_act = st.columns([1, 1.6])
+                    with p_img:
+                        st.image(v["foto_url"], width=105)
+                    with p_act:
+                        st.markdown(f"<div style='font-size:0.82em;color:{TEXT_MUTED};margin-bottom:6px;'>📸 Fronte attuale</div>", unsafe_allow_html=True)
+                        rb1, rb2 = st.columns(2)
+                        if rb1.button("↺ SX", key=f"edit_rot_sx_{tipo}_{v.get('id')}", use_container_width=True):
+                            if ruota_foto_vino(v, 90, tipo=tipo, field="foto_url"):
+                                st.rerun()
+                        if rb2.button("↻ DX", key=f"edit_rot_dx_{tipo}_{v.get('id')}", use_container_width=True):
+                            if ruota_foto_vino(v, -90, tipo=tipo, field="foto_url"):
+                                st.rerun()
+            with fc_back:
+                if v.get("foto_retro_url"):
+                    pb_img, pb_act = st.columns([1, 1.6])
+                    with pb_img:
+                        st.image(v["foto_retro_url"], width=105)
+                    with pb_act:
+                        st.markdown(f"<div style='font-size:0.82em;color:{TEXT_MUTED};margin-bottom:6px;'>🔄 Retro attuale</div>", unsafe_allow_html=True)
+                        rbb1, rbb2 = st.columns(2)
+                        if rbb1.button("↺ SX", key=f"edit_rot_bsx_{tipo}_{v.get('id')}", use_container_width=True):
+                            if ruota_foto_vino(v, 90, tipo=tipo, field="foto_retro_url"):
+                                st.rerun()
+                        if rbb2.button("↻ DX", key=f"edit_rot_bdx_{tipo}_{v.get('id')}", use_container_width=True):
+                            if ruota_foto_vino(v, -90, tipo=tipo, field="foto_retro_url"):
+                                st.rerun()
 
         with st.container():
             if can_ai_form:
+                ai_retro_edit = st.file_uploader(
+                    "🔄 Carica foto Retro Etichetta per estrarre subito i dati con IA (verrà salvata premendo SALVA)",
+                    type=["jpg", "jpeg", "png"],
+                    key=f"ai_edit_retro_up_{tipo}_{v.get('id')}",
+                )
+                if ai_retro_edit is not None:
+                    st.session_state[f"{ai_edit_key}_back_bytes"] = ai_retro_edit.getvalue()
                 ec1, ec2 = st.columns([2, 1])
-                if ec1.button("✨ Cerca info con IA e compila dati mancanti", key=f"ai_enrich_btn_{tipo}_{v.get('id')}", use_container_width=True, type="secondary"):
+                if ec1.button("✨ Cerca info con IA (Fronte + Retro) e compila dati mancanti", key=f"ai_enrich_btn_{tipo}_{v.get('id')}", use_container_width=True, type="secondary"):
                     img_b = None
                     local_p = db.resolve_image_path(str(v.get("foto_url") or ""))
                     if local_p and os.path.exists(local_p):
@@ -1707,15 +1792,24 @@ def form_vino(tenant_id, tipo="vini", vino_esistente=None):
                                 img_b = _fp.read()
                         except Exception:
                             img_b = None
-                    with st.spinner("✨ Ricerca informazioni sul vino in corso..."):
-                        dati_ai, err_ai = ai_scanner.completa_dati_vino(v, image_bytes=img_b)
+                    back_b = st.session_state.get(f"{ai_edit_key}_back_bytes")
+                    if not back_b:
+                        local_bp = db.resolve_image_path(str(v.get("foto_retro_url") or ""))
+                        if local_bp and os.path.exists(local_bp):
+                            try:
+                                with open(local_bp, "rb") as _fpb:
+                                    back_b = _fpb.read()
+                            except Exception:
+                                back_b = None
+                    with st.spinner("✨ Analisi etichette (fronte + retro) e ricerca informazioni in corso..."):
+                        dati_ai, err_ai = ai_scanner.completa_dati_vino(v, image_bytes=img_b, back_image_bytes=back_b)
                     if dati_ai:
                         # Compila SOLO i campi mancanti o generici senza toccare i dati già inseriti
                         proposti = {}
                         def _is_missing_str(val):
                             return not str(val or "").strip()
 
-                        for fk in ("azienda", "annata", "vitigno", "gradi", "provenienza", "temperatura_servizio", "abbinamenti", "note", "storia"):
+                        for fk in ("azienda", "annata", "vitigno", "gradi", "provenienza", "temperatura_servizio", "abbinamenti", "note", "storia", "canzone", "youtube_url"):
                             if _is_missing_str(v.get(fk)) and dati_ai.get(fk):
                                 proposti[fk] = dati_ai[fk]
                         if _is_missing_str(v.get("formato")) and dati_ai.get("formato"):
@@ -1774,6 +1868,7 @@ def form_vino(tenant_id, tipo="vini", vino_esistente=None):
             "zucchero": "Zuccheri", "provenienza": "Provenienza",
             "temperatura_servizio": "Temp. servizio", "abbinamenti": "Abbinamenti",
             "beva_da": "Beva DA", "beva_a": "Beva A", "note": "Note", "storia": "Storia vino / cantina",
+            "canzone": "Canzone degustazione", "youtube_url": "Link YouTube",
             "prezzo": "Prezzo indicativo (€)",
         }
         righe_html = "".join(
@@ -1858,11 +1953,22 @@ def form_vino(tenant_id, tipo="vini", vino_esistente=None):
             sel_luogo="Casa Principale"; new_luogo=""; collocazione=""
             temp_serv=""; beva_da=0; beva_a=0; abbinamenti=""
 
+        cm1, cm2 = st.columns(2)
+        canzone_in = cm1.text_input(_lbl("🎵 Canzone per la degustazione", "canzone"), v.get("canzone", ""), placeholder="Es. Paolo Conte - Via con me")
+        youtube_in = cm2.text_input(_lbl("▶️ Link YouTube (auto se vuoto)", "youtube_url"), v.get("youtube_url", ""), placeholder="https://www.youtube.com/...")
+
         note = st.text_area(_lbl("📝 Note", "note"), v.get("note",""), height=80)
         storia = st.text_area(_lbl("🏛️ Storia del vino / della cantina", "storia"), v.get("storia",""), height=95, placeholder="Storia della cantina, del territorio o curiosità sul vino visibili agli ospiti...")
-        foto = st.file_uploader("📸 Foto etichetta", type=["jpg","jpeg","png"])
-        if v.get("foto_url"):
-            st.image(v["foto_url"], width=120, caption="Foto attuale")
+
+        cf1, cf2 = st.columns(2)
+        with cf1:
+            foto = st.file_uploader("📸 Foto etichetta (Fronte)", type=["jpg","jpeg","png"])
+            if v.get("foto_url"):
+                st.image(v["foto_url"], width=120, caption="Fronte attuale")
+        with cf2:
+            foto_retro = st.file_uploader("🔄 Foto etichetta (Retro)", type=["jpg","jpeg","png"])
+            if v.get("foto_retro_url"):
+                st.image(v["foto_retro_url"], width=120, caption="Retro attuale")
 
         submitted = st.form_submit_button("💾 SALVA" if is_edit else "➕ INSERISCI",
                                           type="primary", use_container_width=True)
@@ -1877,6 +1983,17 @@ def form_vino(tenant_id, tipo="vini", vino_esistente=None):
             elif not is_edit and st.session_state.get(f"{ai_state_key}_bytes"):
                 foto_url = salva_img_cloud(BytesIO(st.session_state[f"{ai_state_key}_bytes"]), folder)
 
+            foto_retro_url = v.get("foto_retro_url", "")
+            if foto_retro:
+                foto_retro_url = salva_img_cloud(foto_retro, folder)
+            elif is_edit and st.session_state.get(f"{ai_edit_key}_back_bytes"):
+                foto_retro_url = salva_img_cloud(BytesIO(st.session_state[f"{ai_edit_key}_back_bytes"]), folder)
+            elif not is_edit and st.session_state.get(f"{ai_state_key}_back_bytes"):
+                foto_retro_url = salva_img_cloud(BytesIO(st.session_state[f"{ai_state_key}_back_bytes"]), folder)
+
+            canzone_clean = canzone_in.strip()
+            yt_clean = ai_scanner.build_youtube_url(canzone_clean, youtube_in.strip())
+
             final_cat   = new_cat.strip().title() if new_cat.strip() else sel_cat
             final_luogo = new_luogo.strip().title() if new_luogo.strip() else sel_luogo
             db.add_sede(tenant_id, final_luogo)
@@ -1886,7 +2003,8 @@ def form_vino(tenant_id, tipo="vini", vino_esistente=None):
                 "qta":qta, "soglia_minima":soglia_minima,
                 "formato":calcola_formato(fmt_in), "provenienza":prov.strip(),
                 "luogo":final_luogo, "collocazione":collocazione.strip(),
-                "note":note, "storia":storia.strip(), "foto_url":foto_url,
+                "note":note, "storia":storia.strip(), "foto_url":foto_url, "foto_retro_url":foto_retro_url,
+                "canzone":canzone_clean, "youtube_url":yt_clean,
                 "tipo_cat":final_cat,
                 "giudizio":v.get("giudizio",""), "cat_origine":v.get("cat_origine",""),
                 "beva_da": beva_da if beva_da >= 1900 else None,
@@ -1908,6 +2026,7 @@ def form_vino(tenant_id, tipo="vini", vino_esistente=None):
                     )
                 st.session_state.pop(ai_edit_key, None)
                 st.session_state.pop(f"{ai_edit_key}_mkt_price", None)
+                st.session_state.pop(f"{ai_edit_key}_back_bytes", None)
                 st.session_state.pop(ai_ver_key, None)
             else:
                 res = db.insert_vino(tenant_id, payload) if tipo=="vini" else db.insert_mignon(tenant_id, payload)
@@ -1918,6 +2037,7 @@ def form_vino(tenant_id, tipo="vini", vino_esistente=None):
                     )
                 st.session_state.pop(ai_state_key, None)
                 st.session_state.pop(f"{ai_state_key}_bytes", None)
+                st.session_state.pop(f"{ai_state_key}_back_bytes", None)
             _clear_data_caches()
             return True
     return False
@@ -2331,7 +2451,15 @@ def grid_vini(tenant, tipo="vini"):
                                 img_b = _fp.read()
                         except Exception:
                             img_b = None
-                    dati_ai, err_ai = ai_scanner.completa_dati_vino(v_item, image_bytes=img_b)
+                    back_b = None
+                    lbp = db.resolve_image_path(str(v_item.get("foto_retro_url") or ""))
+                    if lbp and os.path.exists(lbp):
+                        try:
+                            with open(lbp, "rb") as _fpb:
+                                back_b = _fpb.read()
+                        except Exception:
+                            back_b = None
+                    dati_ai, err_ai = ai_scanner.completa_dati_vino(v_item, image_bytes=img_b, back_image_bytes=back_b)
                     return v_item, dati_ai, err_ai
 
                 prog_b = st.progress(0, text="✨ Avvio arricchimento IA in blocco...")
@@ -2348,7 +2476,7 @@ def grid_vini(tenant, tipo="vini"):
                             errori_log.append(f"{v_item.get('nome','?')}: {err_ai}")
                             continue
                         upd = {}
-                        for fk in ("azienda", "annata", "vitigno", "gradi", "provenienza", "temperatura_servizio", "abbinamenti", "note", "storia"):
+                        for fk in ("azienda", "annata", "vitigno", "gradi", "provenienza", "temperatura_servizio", "abbinamenti", "note", "storia", "canzone", "youtube_url"):
                             if not str(v_item.get(fk) or "").strip() and dati_ai.get(fk):
                                 upd[fk] = dati_ai[fk]
                         if not str(v_item.get("formato") or "").strip() and dati_ai.get("formato"):
@@ -2455,9 +2583,16 @@ def grid_vini(tenant, tipo="vini"):
                              + (f' &middot; {_cll}' if _cll else '') + '</div>') if _loc else ''
                 _giud_html = (f'<div style="font-size:0.78em;color:#d97706;margin-top:4px;font-style:italic;">🍷 {_giud}…</div>'
                               if v.get("giudizio") else '')
+                _canz_raw = str(v.get("canzone") or "").strip()
+                _yt_raw = ai_scanner.build_youtube_url(_canz_raw, str(v.get("youtube_url") or ""))
+                _music_html = ""
+                if _canz_raw or _yt_raw:
+                    _yt_btn = f' <a href="{_html.escape(_yt_raw, quote=True)}" target="_blank" style="color:#ff6b6b;font-weight:700;text-decoration:none;">▶️ YouTube</a>' if _yt_raw else ""
+                    _music_html = f'<div style="font-size:0.76em;color:#e5d8b8;margin-top:5px;">🎵 {_html.escape(_canz_raw[:44])}{_yt_btn}</div>'
+                _retro_badge = ' <span style="background:#2A2218;color:#C9A84C;border:1px solid #C9A84C44;border-radius:4px;padding:1px 5px;font-size:0.88em;margin-left:4px;">🔄 Retro</span>' if v.get("foto_retro_url") else ""
                 st.markdown(f"""
                 <div style="padding:10px 12px;">
-                    <div style="font-size:0.74em;color:{ACCENT};font-family:monospace;font-weight:700;margin-bottom:4px;">🏷️ Etichetta #{vid_short}</div>
+                    <div style="font-size:0.74em;color:{ACCENT};font-family:monospace;font-weight:700;margin-bottom:4px;">🏷️ Etichetta #{vid_short}{_retro_badge}</div>
                     {_price_line}
                     <div style="color:{TEXT_MUTED};font-size:0.8em;">{_az} &middot; {_ann}</div>
                     <div style="margin-top:6px;font-size:0.82em;">
@@ -2466,6 +2601,7 @@ def grid_vini(tenant, tipo="vini"):
                     </div>
                     {_mat_html}
                     {_loc_html}
+                    {_music_html}
                     {_giud_html}
                 </div>
                 """, unsafe_allow_html=True)
@@ -2813,7 +2949,10 @@ def _salva_bottiglia_da_batch(tid: str, tipo: str, item: dict, img_bytes: bytes,
         "collocazione": (item.get("collocazione") if item.get("collocazione") is not None else colloc_def).strip(),
         "note": (item.get("note") or "").strip(),
         "storia": (item.get("storia") or "").strip(),
+        "canzone": (item.get("canzone") or "").strip(),
+        "youtube_url": ai_scanner.build_youtube_url((item.get("canzone") or "").strip(), (item.get("youtube_url") or "").strip()),
         "foto_url": foto_url,
+        "foto_retro_url": "",
         "tipo_cat": (item.get("tipo_cat") or ("Mignon" if tipo == "mignon" else "⚠️ DA CATALOGARE")).strip(),
         "giudizio": "",
         "cat_origine": "",

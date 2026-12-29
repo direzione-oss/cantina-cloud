@@ -102,6 +102,14 @@ def render_lista_qr(tenant: dict, tutti_vini: list[dict], lista_luogo: str, cate
         .wine-giudizio {
             color: #e6c97a; font-size: 0.76em; margin-top: 5px; font-style: italic;
         }
+        .wine-music {
+            display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap;
+            margin-top: 6px; padding: 4px 10px; border-radius: 14px;
+            background: #231419; border: 1px solid #C9A84C44; color: #F0EDE8; font-size: 0.75em;
+        }
+        .wine-music a {
+            color: #ff6b6b !important; font-weight: 700; text-decoration: none;
+        }
         .wine-right { text-align: right; min-width: 72px; }
         .wine-price { font-size: 1.05em; font-weight: 700; color: #C9A84C; }
         .wine-qta { font-size: 0.76em; color: #888; margin-top: 2px; }
@@ -197,6 +205,14 @@ def render_lista_qr(tenant: dict, tutti_vini: list[dict], lista_luogo: str, cate
                 note_deg = _html.escape(str(v.get("note") or "").strip())
                 storia_txt = _html.escape(str(v.get("storia") or "").strip())
                 giudizio = _html.escape(str(v.get("giudizio") or "").strip())
+                canzone_raw = str(v.get("canzone") or "").strip()
+                yt_raw = str(v.get("youtube_url") or "").strip()
+                if canzone_raw and not yt_raw:
+                    yt_raw = f"https://www.youtube.com/results?search_query={urllib.parse.quote_plus(canzone_raw)}"
+                music_html = ""
+                if canzone_raw or yt_raw:
+                    yt_link = f' · <a href="{_html.escape(yt_raw, quote=True)}" target="_blank">▶️ YouTube</a>' if yt_raw else ""
+                    music_html = f'<div class="wine-music">🎵 {_html.escape(canzone_raw or "Brano consigliato")}{yt_link}</div>'
                 mat_lbl, _ = stato_maturazione(v.get("beva_da"), v.get("beva_a"))
                 mat_full = _html.escape(mat_lbl) if mat_lbl else ""
 
@@ -223,6 +239,7 @@ def render_lista_qr(tenant: dict, tutti_vini: list[dict], lista_luogo: str, cate
                     f'<div style="font-size:0.74em;color:#bdb5a8;margin-top:3px;">⏳ {mat_full}</div>' if mat_full else "",
                     f'<div class="wine-note">📝 {note_deg}</div>' if note_deg else "",
                     f'<div class="wine-story"><div class="wine-story-title">🏛️ Storia &amp; Cantina</div>{storia_txt}</div>' if storia_txt else "",
+                    music_html,
                     f'<div class="wine-giudizio">⭐ Note d’assaggio: {giudizio}</div>' if giudizio else "",
                 ]
                 info_html = "".join(p for p in info_parts if p)
@@ -307,6 +324,13 @@ def render_portale_vendita(tenant: dict, vini: list[dict]):
                     st.caption(f"📝 {v['note']}")
                 if v.get("storia"):
                     st.caption(f"🏛️ **Storia:** {v['storia']}")
+                _canz_p = str(v.get("canzone") or "").strip()
+                _yt_p = str(v.get("youtube_url") or "").strip()
+                if _canz_p and not _yt_p:
+                    _yt_p = f"https://www.youtube.com/results?search_query={urllib.parse.quote_plus(_canz_p)}"
+                if _canz_p or _yt_p:
+                    _yt_a = f' · <a href="{_html.escape(_yt_p, quote=True)}" target="_blank" style="color:#ff6b6b;font-weight:700;text-decoration:none;">▶️ YouTube</a>' if _yt_p else ""
+                    st.markdown(f'<div style="font-size:0.82em;color:#e5d8b8;margin:4px 0;">🎵 {_html.escape(_canz_p or "Brano consigliato")}{_yt_a}</div>', unsafe_allow_html=True)
                 if v.get("giudizio"):
                     st.caption(f"⭐ *Note d’assaggio: {v['giudizio']}*")
                 prezzo_pub = _to_float(v.get("prezzo_vendita") or v.get("prezzo") or 0)

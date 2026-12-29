@@ -132,7 +132,10 @@ def _init_db():
             prezzo_vendita REAL DEFAULT 0,
             temperatura_servizio TEXT DEFAULT '',
             abbinamenti TEXT DEFAULT '',
-            storia TEXT DEFAULT ''
+            storia TEXT DEFAULT '',
+            foto_retro_url TEXT DEFAULT '',
+            canzone TEXT DEFAULT '',
+            youtube_url TEXT DEFAULT ''
         );
 
         CREATE TABLE IF NOT EXISTS mignon (
@@ -156,7 +159,11 @@ def _init_db():
             giudizio TEXT DEFAULT '',
             tipo_cat TEXT DEFAULT '',
             cat_origine TEXT DEFAULT '',
-            created_at TEXT
+            created_at TEXT,
+            storia TEXT DEFAULT '',
+            foto_retro_url TEXT DEFAULT '',
+            canzone TEXT DEFAULT '',
+            youtube_url TEXT DEFAULT ''
         );
 
         CREATE TABLE IF NOT EXISTS sedi (
@@ -212,10 +219,19 @@ def _init_db():
             ("temperatura_servizio", "TEXT DEFAULT ''"),
             ("abbinamenti", "TEXT DEFAULT ''"),
             ("storia", "TEXT DEFAULT ''"),
+            ("foto_retro_url", "TEXT DEFAULT ''"),
+            ("canzone", "TEXT DEFAULT ''"),
+            ("youtube_url", "TEXT DEFAULT ''"),
         ):
             _ensure_column(conn, "vini", col, cdef)
 
-        _ensure_column(conn, "mignon", "storia", "TEXT DEFAULT ''")
+        for col, cdef in (
+            ("storia", "TEXT DEFAULT ''"),
+            ("foto_retro_url", "TEXT DEFAULT ''"),
+            ("canzone", "TEXT DEFAULT ''"),
+            ("youtube_url", "TEXT DEFAULT ''"),
+        ):
+            _ensure_column(conn, "mignon", col, cdef)
 
         for col, cdef in (
             ("stripe_customer_id", "TEXT DEFAULT ''"),
@@ -314,6 +330,7 @@ def _row_to_vino(r: sqlite3.Row | None) -> dict:
         return {}
     d = dict(r)
     d["foto_url"] = _normalize_foto_url(d.get("foto_url", ""))
+    d["foto_retro_url"] = _normalize_foto_url(d.get("foto_retro_url", ""))
     return d
 
 
@@ -657,14 +674,16 @@ def get_vini_portale(tenant_id: str) -> list[dict]:
 VINI_COLS = {
     "tenant_id", "nome", "azienda", "provenienza", "luogo", "collocazione",
     "annata", "gradi", "formato", "vitigno", "tipo_vino", "zucchero",
-    "prezzo", "qta", "foto_url", "note", "giudizio", "tipo_cat", "cat_origine", "created_at",
-    "soglia_minima", "beva_da", "beva_a", "prezzo_vendita", "temperatura_servizio", "abbinamenti", "storia"
+    "prezzo", "qta", "foto_url", "foto_retro_url", "note", "giudizio", "tipo_cat", "cat_origine", "created_at",
+    "soglia_minima", "beva_da", "beva_a", "prezzo_vendita", "temperatura_servizio", "abbinamenti", "storia",
+    "canzone", "youtube_url"
 }
 
 MIGNON_COLS = {
     "tenant_id", "nome", "azienda", "annata", "vitigno", "gradi",
     "prezzo", "qta", "formato", "provenienza", "luogo",
-    "note", "foto_url", "tipo_cat", "collocazione", "tipo_vino", "zucchero", "giudizio", "cat_origine", "storia"
+    "note", "foto_url", "foto_retro_url", "tipo_cat", "collocazione", "tipo_vino", "zucchero", "giudizio", "cat_origine",
+    "storia", "canzone", "youtube_url"
 }
 
 
