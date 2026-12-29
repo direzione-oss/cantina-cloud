@@ -25,8 +25,96 @@ st.set_page_config(
     page_title="CantinaPro — Gestionale",
     page_icon="🍷",
     layout="wide",
-    initial_sidebar_state="expanded"
+    initial_sidebar_state="auto"
 )
+
+VIEW_MODES = {
+    "auto": "🔄 Auto",
+    "mobile": "📱 Cellulare",
+    "ipad": "📟 iPad",
+    "desktop": "🖥️ Desktop",
+}
+_VIEW_SELECTOR_KEYS = ("view_sel_sidebar", "view_sel_topbar", "view_sel_novita")
+
+
+def rileva_dispositivo_auto() -> str:
+    """Rileva automaticamente il tipo di dispositivo dallo User-Agent HTTP."""
+    try:
+        headers = st.context.headers
+        ua = str(headers.get("User-Agent", "") or headers.get("user-agent", "")).lower()
+    except Exception:
+        ua = ""
+    if any(k in ua for k in ("ipad", "tablet", "playbook", "silk")) or (
+        "android" in ua and "mobile" not in ua
+    ):
+        return "ipad"
+    if any(k in ua for k in ("iphone", "ipod", "android", "mobile", "windows phone", "blackberry")):
+        return "mobile"
+    return "desktop"
+
+
+def init_view_mode():
+    """Inizializza la preferenza di visualizzazione leggendo eventuale ?view=... nell'URL."""
+    if "view_mode_pref" not in st.session_state:
+        qp_view = str(st.query_params.get("view", "")).strip().lower()
+        st.session_state.view_mode_pref = qp_view if qp_view in VIEW_MODES else "auto"
+
+
+def get_active_view_mode() -> str:
+    """Restituisce la modalità attiva ('mobile', 'ipad' o 'desktop')."""
+    pref = st.session_state.get("view_mode_pref", "auto")
+    if pref == "auto":
+        return rileva_dispositivo_auto()
+    return pref
+
+
+def _on_view_selector_change(changed_key: str):
+    """Sincronizza tutti i selettori di visualizzazione e aggiorna ?view= nell'URL."""
+    scelta = st.session_state.get(changed_key)
+    if scelta in VIEW_MODES:
+        st.session_state.view_mode_pref = scelta
+        for k in _VIEW_SELECTOR_KEYS:
+            st.session_state[k] = scelta
+        if scelta == "auto":
+            st.query_params.pop("view", None)
+        else:
+            st.query_params["view"] = scelta
+    else:
+        st.session_state[changed_key] = st.session_state.get("view_mode_pref", "auto")
+
+
+def render_view_selector(key: str, compact: bool = False):
+    """Mostra il selettore manuale della visualizzazione (Auto / Cellulare / iPad / Desktop)."""
+    current = st.session_state.get("view_mode_pref", "auto")
+    if st.session_state.get(key) != current:
+        st.session_state[key] = current
+    options = list(VIEW_MODES.keys())
+    label = "👁️ Visualizzazione"
+    if hasattr(st, "segmented_control"):
+        st.segmented_control(
+            label,
+            options=options,
+            format_func=lambda k: VIEW_MODES[k],
+            key=key,
+            on_change=_on_view_selector_change,
+            args=(key,),
+            label_visibility="collapsed" if compact else "visible",
+        )
+    else:
+        st.radio(
+            label,
+            options=options,
+            format_func=lambda k: VIEW_MODES[k],
+            horizontal=True,
+            key=key,
+            on_change=_on_view_selector_change,
+            args=(key,),
+            label_visibility="collapsed" if compact else "visible",
+        )
+
+
+init_view_mode()
+ACTIVE_VIEW = get_active_view_mode()
 
 PRIMARY    = "#8B1A1A"   # bordeaux
 ACCENT     = "#C9A84C"   # oro
@@ -35,6 +123,10 @@ CARD_BG    = "#1A1A1A"
 SIDEBAR_BG = "#111111"
 TEXT_MAIN  = "#F0EDE8"
 TEXT_MUTED = "#888888"
+
+_BTN_MIN_H = "44px" if ACTIVE_VIEW == "mobile" else ("42px" if ACTIVE_VIEW == "ipad" else "38px")
+_IMG_MAX_H = "260px" if ACTIVE_VIEW == "mobile" else ("300px" if ACTIVE_VIEW == "ipad" else "none")
+_STICKY_POS = "static" if ACTIVE_VIEW == "mobile" else "sticky"
 
 CSS = f"""
 <style>
@@ -59,7 +151,7 @@ header[data-testid="stHeader"] * {{
 }}
 /* ── BARRA SUPERIORE FISSA (I Miei Vini / Mignon) ── */
 [data-testid="stVerticalBlockBorderWrapper"]:has(.cantina-sticky-bar) {{
-    position: sticky !important;
+    position: {_STICKY_POS} !important;
     top: 2.85rem !important;
     z-index: 90 !important;
     background-color: {BG_DARK} !important;
@@ -364,6 +456,76 @@ hr {{ border-color: #2A2A2A !important; margin: 20px 0 !important; }}
     box-shadow: 0 4px 20px rgba(0,0,0,0.1); transition: transform 0.2s; height: 100%;
 }}
 .portale-wine-card:hover {{ transform: translateY(-4px); }}
+
+/* ── RESPONSIVE MOBILE & IPAD ── */
+.stButton button, [data-testid^="baseButton"], [data-testid^="stBaseButton"] {{
+    min-height: {_BTN_MIN_H};
+}}
+div[data-testid="stImage"] img {{
+    max-height: {_IMG_MAX_H};
+    object-fit: contain;
+    margin: 0 auto;
+}}
+/* Mantiene affiancati i pulsanti azione compatti anche su smartphone/tablet */
+div:has(> .compact-row-marker) + div[data-testid="stHorizontalBlock"] {{
+    flex-wrap: nowrap !important;
+    gap: 5px !important;
+}}
+div:has(> .compact-row-marker) + div[data-testid="stHorizontalBlock"] > div[data-testid="stColumn"] {{
+    min-width: 0 !important;
+    flex: 1 1 0 !important;
+    width: auto !important;
+}}
+div:has(> .compact-row-marker) + div[data-testid="stHorizontalBlock"] button {{
+    padding-left: 4px !important;
+    padding-right: 4px !important;
+}}
+/* Scorrimento fluido per i tab su schermi touch */
+div[data-testid="stTabs"] [role="tablist"] {{
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: thin;
+    flex-wrap: nowrap;
+}}
+div[data-testid="stTabs"] [role="tab"] {{
+    white-space: nowrap;
+    flex-shrink: 0;
+}}
+@media (max-width: 1024px) {{
+    .block-container {{
+        padding-left: 1rem !important;
+        padding-right: 1rem !important;
+    }}
+    .stButton button, [data-testid^="baseButton"], [data-testid^="stBaseButton"] {{
+        min-height: 42px;
+    }}
+}}
+@media (max-width: 640px) {{
+    .block-container {{
+        padding-left: 0.65rem !important;
+        padding-right: 0.65rem !important;
+    }}
+    [data-testid="stVerticalBlockBorderWrapper"]:has(.cantina-sticky-bar) {{
+        position: static !important;
+    }}
+    .stButton button, [data-testid^="baseButton"], [data-testid^="stBaseButton"] {{
+        min-height: 44px;
+    }}
+    div[data-testid="stImage"] img {{
+        max-height: 260px;
+        object-fit: contain;
+    }}
+    .stat-box {{
+        min-width: 120px;
+        padding: 10px 12px;
+    }}
+    .stat-box .val {{
+        font-size: 1.3em;
+    }}
+    .portale-hero {{
+        padding: 36px 18px;
+    }}
+}}
 </style>
 """
 st.markdown(CSS, unsafe_allow_html=True)
@@ -653,6 +815,7 @@ def _banner_trial(user: dict):
 
 # Formato tupla: (icona, titolo, descrizione, tag, data_ora)
 NOVITA_PROGRAMMA = [
+    ("📱", "Ottimizzazione Mobile/iPad, Selettore Vista & Fotocamera", "Nuova visualizzazione adattiva per Cellulare (1 colonna), iPad (2 colonne) e Desktop (3 colonne) con rilevamento automatico, selettore manuale salvato nell'URL (?view=...) e scatto foto diretto dalla fotocamera per etichette fronte/retro e caricamento rapido.", "NUOVO", "29/12/2026 · 23:45"),
     ("🔍", "Ricerca Libera Universale & Novità Interattive", "Nuova barra di ricerca libera sempre visibile in Dashboard e in I Miei Vini (cerca per nome, cantina, categoria, tipo, vitigno, annata, sede, canzone o #ID anche combinando più parole), più spunte sulle novità lette con tasto Accendi tutte.", "NUOVO", "29/12/2026 · 23:16"),
     ("🎵", "Retro Etichetta AI & Canzone YouTube", "Ora puoi caricare anche la foto del retro etichetta (con estrazione automatica dei dati da fronte + retro tramite IA) e abbinare a ogni bottiglia una canzone consigliata per la degustazione con link diretto YouTube.", "NUOVO", "29/12/2026 · 22:50"),
     ("🍷", "ID Etichetta Cliccabile in Finestra di Beva & Liste", "In Finestra di Beva — Da Stappare, Sotto-Scorta e nelle liste rapide il riferimento #ID è ora cliccabile per aprire subito la Scheda Tecnica della bottiglia.", "NUOVO", "27/12/2026 · 08:27"),
@@ -756,14 +919,15 @@ def page_novita():
                 st.session_state[f"nov_chk_{idx_n}"] = True
             st.rerun()
 
-    # Griglia a 2 colonne con spunta "Letta" su ogni novità
-    cols_n = st.columns(2)
+    # Griglia adattiva (1 col mobile, 2 col iPad/desktop) con spunta "Letta" su ogni novità
+    nov_cols_n = 1 if ACTIVE_VIEW == "mobile" else 2
+    cols_n = st.columns(nov_cols_n)
     changed = False
     new_lette = set(lette_set)
     for idx_n, (icon, titolo, desc, tag, data_ora) in enumerate(NOVITA_PROGRAMMA):
         nid = _novita_id(titolo, data_ora)
         is_letta = nid in lette_set
-        with cols_n[idx_n % 2]:
+        with cols_n[idx_n % nov_cols_n]:
             st.markdown(_render_novita_card_html(icon, titolo, desc, tag, data_ora, letta=is_letta), unsafe_allow_html=True)
             chk_val = st.checkbox(
                 "✓ Letta (spenta)" if is_letta else "Segna come letta",
@@ -1408,6 +1572,10 @@ def sidebar_superadmin():
                 st.rerun()
 
         st.markdown("<hr>", unsafe_allow_html=True)
+        render_view_selector(key="view_sel_sidebar", compact=False)
+        if st.session_state.get("view_mode_pref", "auto") == "auto":
+            st.caption(f"Rilevato: {VIEW_MODES[ACTIVE_VIEW]}")
+        st.markdown("<hr>", unsafe_allow_html=True)
         user = st.session_state.user
         st.markdown(f"""
         <div style="padding:10px 14px;">
@@ -1456,6 +1624,10 @@ def sidebar_admin(tenant):
                 st.session_state.id_modifica = None
                 st.rerun()
 
+        st.markdown("<hr>", unsafe_allow_html=True)
+        render_view_selector(key="view_sel_sidebar", compact=False)
+        if st.session_state.get("view_mode_pref", "auto") == "auto":
+            st.caption(f"Rilevato: {VIEW_MODES[ACTIVE_VIEW]}")
         st.markdown("<hr>", unsafe_allow_html=True)
         u_cur = st.session_state.get("user") or {}
         u_lbl = _html.escape(str(u_cur.get("utente_nome") or tenant.get("nome", "")))
@@ -1593,14 +1765,14 @@ def page_superadmin_settings():
 
 @st.dialog("📖 Scheda Tecnica")
 def dialog_scheda(v):
-    c1, c2 = st.columns([1, 1.5])
-    with c1:
+    def _render_foto_dlg():
         has_front = bool(v.get("foto_url"))
         has_back = bool(v.get("foto_retro_url"))
         if has_front and has_back:
             tf, tb = st.tabs(["📸 Fronte", "🔄 Retro"])
             with tf:
                 st.image(v["foto_url"], use_container_width=True)
+                st.markdown('<div class="compact-row-marker"></div>', unsafe_allow_html=True)
                 rc1, rc2 = st.columns(2)
                 if rc1.button("↺ SX 90°", key=f"dlg_rot_sx_{v.get('id')}", use_container_width=True):
                     if ruota_foto_vino(v, 90, field="foto_url"):
@@ -1610,6 +1782,7 @@ def dialog_scheda(v):
                         st.rerun()
             with tb:
                 st.image(v["foto_retro_url"], use_container_width=True)
+                st.markdown('<div class="compact-row-marker"></div>', unsafe_allow_html=True)
                 rb1, rb2 = st.columns(2)
                 if rb1.button("↺ SX 90°", key=f"dlg_rot_bsx_{v.get('id')}", use_container_width=True):
                     if ruota_foto_vino(v, 90, field="foto_retro_url"):
@@ -1619,6 +1792,7 @@ def dialog_scheda(v):
                         st.rerun()
         elif has_front:
             st.image(v["foto_url"], use_container_width=True)
+            st.markdown('<div class="compact-row-marker"></div>', unsafe_allow_html=True)
             rc1, rc2 = st.columns(2)
             if rc1.button("↺ SX 90°", key=f"dlg_rot_sx_{v.get('id')}", use_container_width=True):
                 if ruota_foto_vino(v, 90, field="foto_url"):
@@ -1629,6 +1803,7 @@ def dialog_scheda(v):
         elif has_back:
             st.caption("🔄 Etichetta Retro")
             st.image(v["foto_retro_url"], use_container_width=True)
+            st.markdown('<div class="compact-row-marker"></div>', unsafe_allow_html=True)
             rb1, rb2 = st.columns(2)
             if rb1.button("↺ SX 90°", key=f"dlg_rot_bsx_{v.get('id')}", use_container_width=True):
                 if ruota_foto_vino(v, 90, field="foto_retro_url"):
@@ -1638,7 +1813,8 @@ def dialog_scheda(v):
                     st.rerun()
         else:
             st.markdown("<div style='text-align:center;padding:40px;color:#666;font-size:2em;'>📷</div>", unsafe_allow_html=True)
-    with c2:
+
+    def _render_dettagli_dlg():
         def r(icon, label, val):
             if not val or val in ("N.D.", "", "0", "0.0", "0,00"): val = "—"
             return (f'<div style="margin-bottom:10px;line-height:1.4;">'
@@ -1672,6 +1848,16 @@ def dialog_scheda(v):
             + (r("🎁", "Fonte", prov) if prov else "")
         )
         st.markdown(f'<div style="padding:4px 0;">{html}</div>', unsafe_allow_html=True)
+
+    if ACTIVE_VIEW == "mobile":
+        _render_foto_dlg()
+        _render_dettagli_dlg()
+    else:
+        c1, c2 = st.columns([1, 1.5])
+        with c1:
+            _render_foto_dlg()
+        with c2:
+            _render_dettagli_dlg()
 
     canzone_v = str(v.get("canzone") or "").strip()
     yt_v = ai_scanner.build_youtube_url(canzone_v, str(v.get("youtube_url") or ""))
@@ -1794,9 +1980,20 @@ def form_vino(tenant_id, tipo="vini", vino_esistente=None):
         with st.container():
             if can_ai_form:
                 st.markdown(f"<div style='font-size:0.88em;font-weight:600;color:{ACCENT};margin-bottom:4px;'>✨ Compilazione Rapida AI da Etichetta (Fronte e/o Retro)</div>", unsafe_allow_html=True)
+                ai_src = st.radio(
+                    "Origine etichetta",
+                    ["📁 Galleria / File", "📷 Scatta con Fotocamera"],
+                    horizontal=True,
+                    key=f"ai_src_mode_{tipo}",
+                    label_visibility="collapsed",
+                )
                 ai_c1, ai_c2, ai_c3 = st.columns([2, 2, 1.3])
-                ai_file = ai_c1.file_uploader("📸 Etichetta Fronte", type=["jpg", "jpeg", "png"], key=f"ai_up_{tipo}")
-                ai_file_retro = ai_c2.file_uploader("🔄 Etichetta Retro (opzionale)", type=["jpg", "jpeg", "png"], key=f"ai_up_retro_{tipo}")
+                if ai_src == "📷 Scatta con Fotocamera":
+                    ai_file = ai_c1.camera_input("📸 Scatta Etichetta Fronte", key=f"ai_cam_{tipo}")
+                    ai_file_retro = ai_c2.camera_input("🔄 Scatta Etichetta Retro (opz.)", key=f"ai_cam_retro_{tipo}")
+                else:
+                    ai_file = ai_c1.file_uploader("📸 Etichetta Fronte", type=["jpg", "jpeg", "png"], key=f"ai_up_{tipo}")
+                    ai_file_retro = ai_c2.file_uploader("🔄 Etichetta Retro (opzionale)", type=["jpg", "jpeg", "png"], key=f"ai_up_retro_{tipo}")
                 if ai_c3.button("✨ Analizza con AI", key=f"ai_btn_{tipo}", use_container_width=True, disabled=(ai_file is None and ai_file_retro is None)):
                     with st.spinner("🔍 Lettura etichetta (fronte/retro) in corso..."):
                         f_bytes = ai_file.getvalue() if ai_file else None
@@ -1849,11 +2046,24 @@ def form_vino(tenant_id, tipo="vini", vino_esistente=None):
 
         with st.container():
             if can_ai_form:
-                ai_retro_edit = st.file_uploader(
-                    "🔄 Carica foto Retro Etichetta per estrarre subito i dati con IA (verrà salvata premendo SALVA)",
-                    type=["jpg", "jpeg", "png"],
-                    key=f"ai_edit_retro_up_{tipo}_{v.get('id')}",
+                retro_src = st.radio(
+                    "Origine retro etichetta",
+                    ["📁 Carica Retro da File", "📷 Scatta Retro con Fotocamera"],
+                    horizontal=True,
+                    key=f"ai_edit_retro_src_{tipo}_{v.get('id')}",
+                    label_visibility="collapsed",
                 )
+                if retro_src == "📷 Scatta Retro con Fotocamera":
+                    ai_retro_edit = st.camera_input(
+                        "📷 Scatta Retro Etichetta per estrarre subito i dati con IA (verrà salvata premendo SALVA)",
+                        key=f"ai_edit_retro_cam_{tipo}_{v.get('id')}",
+                    )
+                else:
+                    ai_retro_edit = st.file_uploader(
+                        "🔄 Carica foto Retro Etichetta per estrarre subito i dati con IA (verrà salvata premendo SALVA)",
+                        type=["jpg", "jpeg", "png"],
+                        key=f"ai_edit_retro_up_{tipo}_{v.get('id')}",
+                    )
                 if ai_retro_edit is not None:
                     st.session_state[f"{ai_edit_key}_back_bytes"] = ai_retro_edit.getvalue()
                 ec1, ec2 = st.columns([2, 1])
@@ -2044,6 +2254,11 @@ def form_vino(tenant_id, tipo="vini", vino_esistente=None):
             if v.get("foto_retro_url"):
                 st.image(v["foto_retro_url"], width=120, caption="Retro attuale")
 
+        with st.expander("📷 Oppure scatta Fronte / Retro direttamente con la fotocamera", expanded=False):
+            cam1, cam2 = st.columns(2)
+            foto_cam = cam1.camera_input("📸 Scatta Fronte", key=f"form_cam_f_{tipo}_{v.get('id','new')}")
+            foto_retro_cam = cam2.camera_input("🔄 Scatta Retro", key=f"form_cam_r_{tipo}_{v.get('id','new')}")
+
         submitted = st.form_submit_button("💾 SALVA" if is_edit else "➕ INSERISCI",
                                           type="primary", use_container_width=True)
 
@@ -2052,14 +2267,16 @@ def form_vino(tenant_id, tipo="vini", vino_esistente=None):
                 st.error("Il nome è obbligatorio.")
                 return False
             foto_url = v.get("foto_url","")
-            if foto:
-                foto_url = salva_img_cloud(foto, folder)
+            foto_eff = foto_cam or foto
+            if foto_eff:
+                foto_url = salva_img_cloud(foto_eff, folder)
             elif not is_edit and st.session_state.get(f"{ai_state_key}_bytes"):
                 foto_url = salva_img_cloud(BytesIO(st.session_state[f"{ai_state_key}_bytes"]), folder)
 
             foto_retro_url = v.get("foto_retro_url", "")
-            if foto_retro:
-                foto_retro_url = salva_img_cloud(foto_retro, folder)
+            foto_retro_eff = foto_retro_cam or foto_retro
+            if foto_retro_eff:
+                foto_retro_url = salva_img_cloud(foto_retro_eff, folder)
             elif is_edit and st.session_state.get(f"{ai_edit_key}_back_bytes"):
                 foto_retro_url = salva_img_cloud(BytesIO(st.session_state[f"{ai_edit_key}_back_bytes"]), folder)
             elif not is_edit and st.session_state.get(f"{ai_state_key}_back_bytes"):
@@ -2462,6 +2679,8 @@ def grid_vini(tenant, tipo="vini"):
     # ── BARRA SUPERIORE FISSA (STICKY) ───────────────────────────────────────
     with st.container(border=True):
         st.markdown('<div class="cantina-sticky-bar" style="display:none;"></div>', unsafe_allow_html=True)
+        # Selettore rapido visualizzazione (Auto / Cellulare / iPad / Desktop)
+        render_view_selector(key="view_sel_topbar", compact=True)
         # Pulsanti rapidi nella barra superiore fissa: Foto a raffica + Chat Sommelier IA
         qa1, qa2 = st.columns([2, 1])
         if qa1.button("📸 Carica foto bottiglie a raffica con IA", key=f"btn_quick_batch_{tipo}", type="primary", use_container_width=True):
@@ -2706,10 +2925,12 @@ def grid_vini(tenant, tipo="vini"):
                 st.rerun()
             st.markdown("</div>", unsafe_allow_html=True)
 
-    with st.container(height=680, border=True):
-        cols = st.columns(3)
+    num_cols = 1 if ACTIVE_VIEW == "mobile" else (2 if ACTIVE_VIEW == "ipad" else 3)
+    grid_ctx = st.container(border=False) if ACTIVE_VIEW == "mobile" else st.container(height=680, border=True)
+    with grid_ctx:
+        cols = st.columns(num_cols)
         for j, v in enumerate(vini_pag):
-            with cols[j % 3]:
+            with cols[j % num_cols]:
                 q = to_int(v.get("qta",0))
                 cat = v.get("tipo_cat","")
                 loc = v.get("luogo","")
@@ -2778,9 +2999,10 @@ def grid_vini(tenant, tipo="vini"):
                 """, unsafe_allow_html=True)
                 st.markdown("</div>", unsafe_allow_html=True)
 
-                # Azioni
+                # Azioni (sempre affiancate in orizzontale anche su mobile/iPad)
+                st.markdown('<div class="compact-row-marker"></div>', unsafe_allow_html=True)
                 a1,a2,a3,a4,a5,a6 = st.columns(6)
-                if a1.button("−", key=f"m_{tipo}_{v['id']}", help="Decrementa"):
+                if a1.button("−", key=f"m_{tipo}_{v['id']}", help="Decrementa", use_container_width=True):
                     nuova_q = max(0, q - 1)
                     if tipo == "vini":
                         db.update_vino(v["id"], tid, {"qta": nuova_q})
@@ -2789,7 +3011,7 @@ def grid_vini(tenant, tipo="vini"):
                     if q > 0:
                         db.log_movimento(tid, v["id"], v.get("nome",""), "scarico", -1, nuova_q, _prezzo, "Scarico rapido (-)", _current_actor_email())
                     _clear_data_caches(); st.rerun()
-                if a2.button("+", key=f"p_{tipo}_{v['id']}", help="Incrementa"):
+                if a2.button("+", key=f"p_{tipo}_{v['id']}", help="Incrementa", use_container_width=True):
                     nuova_q = q + 1
                     if tipo == "vini":
                         db.update_vino(v["id"], tid, {"qta": nuova_q})
@@ -2797,14 +3019,14 @@ def grid_vini(tenant, tipo="vini"):
                         db.update_mignon(v["id"], tid, {"qta": nuova_q})
                     db.log_movimento(tid, v["id"], v.get("nome",""), "carico", +1, nuova_q, _prezzo, "Carico rapido (+)", _current_actor_email())
                     _clear_data_caches(); st.rerun()
-                if a3.button("✏️", key=f"e_{tipo}_{v['id']}", help="Modifica"):
+                if a3.button("✏️", key=f"e_{tipo}_{v['id']}", help="Modifica", use_container_width=True):
                     st.session_state.id_modifica = v["id"]; st.rerun()
-                if a4.button("📖", key=f"s_{tipo}_{v['id']}", help="Scheda"):
+                if a4.button("📖", key=f"s_{tipo}_{v['id']}", help="Scheda", use_container_width=True):
                     dialog_scheda(v)
-                if a5.button("🍷", key=f"sta_{tipo}_{v['id']}", help="Stappa") and tipo=="vini":
+                if a5.button("🍷", key=f"sta_{tipo}_{v['id']}", help="Stappa", use_container_width=True) and tipo=="vini":
                     dialog_stappa(v, tid, tipo)
                 if _is_titolare():
-                    if a6.button("🗑️", key=f"del_{tipo}_{v['id']}", help="Elimina"):
+                    if a6.button("🗑️", key=f"del_{tipo}_{v['id']}", help="Elimina", use_container_width=True):
                         dialog_delete(v, tipo)
 
 def page_admin_portale(tenant):
@@ -3185,18 +3407,56 @@ def page_caricamento_rapido(tenant):
         qta_def = lc4.number_input("📦 Qta default", min_value=0, value=1, step=1, key="batch_qta_def")
         prezzo_def = lc5.number_input("💶 Prezzo €", min_value=0.0, value=0.0, step=1.0, key="batch_prezzo_def") if _is_titolare() else 0.0
 
-    # Chiave dinamica per resettare facilmente il file_uploader dopo il salvataggio
-    up_ver = st.session_state.get("batch_up_ver", 0)
-    files = st.file_uploader(
-        "📸 Tocca qui per scegliere o scattare le foto delle bottiglie (anche 10-30 alla volta)",
-        type=["jpg", "jpeg", "png", "webp"],
-        accept_multiple_files=True,
-        key=f"batch_uploader_{up_ver}",
+    # Scelta tra Galleria/Multi-foto e Fotocamera diretta (con accumulo scatti in lotto)
+    batch_src = st.radio(
+        "Modalità acquisizione foto",
+        ["📁 Galleria / Multi-foto (raffica)", "📷 Scatta ora con Fotocamera"],
+        horizontal=True,
+        key="batch_src_mode",
     )
 
-    if files:
-        n_files = len(files)
-        st.markdown(f"**{n_files} {'foto selezionata' if n_files == 1 else 'foto selezionate'}** pronte per l'elaborazione.")
+    if "batch_cam_photos" not in st.session_state:
+        st.session_state["batch_cam_photos"] = []
+    if "batch_cam_ver" not in st.session_state:
+        st.session_state["batch_cam_ver"] = 0
+
+    payloads_ready = []
+    if batch_src == "📷 Scatta ora con Fotocamera":
+        cam_shot = st.camera_input(
+            "📸 Inquadra l'etichetta della bottiglia e scatta",
+            key=f"batch_cam_input_{st.session_state['batch_cam_ver']}",
+        )
+        cc1, cc2 = st.columns(2)
+        if cam_shot is not None:
+            if cc1.button("➕ Aggiungi scatto al lotto (scatta un'altra bottiglia)", use_container_width=True, key="batch_cam_add"):
+                st.session_state["batch_cam_photos"].append(
+                    (f"scatto_{len(st.session_state['batch_cam_photos']) + 1}.jpg", cam_shot.getvalue())
+                )
+                st.session_state["batch_cam_ver"] += 1
+                st.rerun()
+        if st.session_state["batch_cam_photos"]:
+            if cc2.button(f"🗑️ Svuota coda scatti ({len(st.session_state['batch_cam_photos'])})", use_container_width=True, key="batch_cam_clear"):
+                st.session_state["batch_cam_photos"] = []
+                st.rerun()
+
+        payloads_ready = list(st.session_state["batch_cam_photos"])
+        if cam_shot is not None:
+            payloads_ready.append((f"scatto_{len(payloads_ready) + 1}.jpg", cam_shot.getvalue()))
+    else:
+        # Chiave dinamica per resettare facilmente il file_uploader dopo il salvataggio
+        up_ver = st.session_state.get("batch_up_ver", 0)
+        files = st.file_uploader(
+            "📸 Tocca qui per scegliere o scattare le foto delle bottiglie (anche 10-30 alla volta)",
+            type=["jpg", "jpeg", "png", "webp"],
+            accept_multiple_files=True,
+            key=f"batch_uploader_{up_ver}",
+        )
+        if files:
+            payloads_ready = [(f.name, f.getvalue()) for f in files]
+
+    if payloads_ready:
+        n_files = len(payloads_ready)
+        st.markdown(f"**{n_files} {'foto pronta' if n_files == 1 else 'foto pronte'}** per l'elaborazione.")
 
         # Verifica spazio residuo nel piano
         if tipo_dest == "vini":
@@ -3207,8 +3467,8 @@ def page_caricamento_rapido(tenant):
                 return
             if n_files > spazio:
                 st.warning(f"⚠️ Puoi aggiungere ancora **{spazio}** etichette col piano attuale: verranno elaborate solo le prime {spazio} foto.")
-                files = files[:spazio]
-                n_files = len(files)
+                payloads_ready = payloads_ready[:spazio]
+                n_files = len(payloads_ready)
 
         use_ai = can_ai and ai_ready
 
@@ -3227,8 +3487,10 @@ def page_caricamento_rapido(tenant):
         )
 
         if btn_review or btn_direct:
-            # Leggi i byte una sola volta prima dei thread
-            payloads = [(f.name, f.getvalue()) for f in files]
+            payloads = payloads_ready
+            # Svuota coda fotocamera dopo avvio elaborazione
+            st.session_state["batch_cam_photos"] = []
+            st.session_state["batch_cam_ver"] = st.session_state.get("batch_cam_ver", 0) + 1
             prog = st.progress(0, text="⏳ Avvio elaborazione foto...")
             results = [None] * len(payloads)
 
